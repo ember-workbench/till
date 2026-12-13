@@ -12,9 +12,9 @@ classifiers = ["Typing :: Typed"]
 
 [project.urls]
 Homepage = "https://ember-workbench.dev/till/"
-Repository = "https://github.com/joegaudet/till"
-Source = "https://github.com/joegaudet/till/tree/main/python/till-core"
-Issues = "https://github.com/joegaudet/till/issues"
+Repository = "https://github.com/ember-workbench/till"
+Source = "https://github.com/ember-workbench/till/tree/main/python/till-core"
+Issues = "https://github.com/ember-workbench/till/issues"
 
 [project.scripts]
 till = "till._cli:main"

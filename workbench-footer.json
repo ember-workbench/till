@@ -3,8 +3,8 @@
   "name": "Till",
   "links": [
     ["Guide", "guide/"],
-    ["GitHub", "https://github.com/joegaudet/till"],
-    ["Contributing", "https://github.com/joegaudet/till/blob/main/CONTRIBUTING.md"]
+    ["GitHub", "https://github.com/ember-workbench/till"],
+    ["Contributing", "https://github.com/ember-workbench/till/blob/main/CONTRIBUTING.md"]
   ],
   "targets": []
 }
