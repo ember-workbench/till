@@ -367,8 +367,8 @@ test('workbench-footer.json renders the footer from the build, with no targets',
   assert.equal(config.name, 'Till')
   assert.deepEqual(config.links, [
     ['Guide', 'guide/'],
-    ['GitHub', 'https://github.com/ember-workbench/till'],
-    ['Contributing', 'https://github.com/ember-workbench/till/blob/main/CONTRIBUTING.md'],
+    ['GitHub', 'https://github.com/joegaudet/till'],
+    ['Contributing', 'https://github.com/joegaudet/till/blob/main/CONTRIBUTING.md'],
   ])
   const family = JSON.parse(
     readFileSync(join(root, 'scripts/workbench-footer/family.json'), 'utf8'),
