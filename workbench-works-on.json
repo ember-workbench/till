@@ -1,7 +1,7 @@
 {
   "tool": "till",
   "name": "Till",
-  "repo": "https://github.com/joegaudet/till",
+  "repo": "https://github.com/ember-workbench/till",
   "branch": "main",
   "accent": [
     "#a16207",

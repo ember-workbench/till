@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/joegaudet/till/main/spec/till.schema.json",
+  "$id": "https://raw.githubusercontent.com/ember-workbench/till/main/spec/till.schema.json",
   "title": "till.yml",
   "description": "The Till manifest, version 1. SPEC.md is the source of truth: this schema checks the structure, and `till check` checks the rest (references, defaults, sources).",
   "type": "object",
