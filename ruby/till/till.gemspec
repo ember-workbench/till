@@ -16,8 +16,8 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = ">= 3.3"
 
   spec.metadata["homepage_uri"] = spec.homepage
-  spec.metadata["source_code_uri"] = "https://github.com/joegaudet/till"
-  spec.metadata["bug_tracker_uri"] = "https://github.com/joegaudet/till/issues"
+  spec.metadata["source_code_uri"] = "https://github.com/ember-workbench/till"
+  spec.metadata["bug_tracker_uri"] = "https://github.com/ember-workbench/till/issues"
   spec.metadata["rubygems_mfa_required"] = "true"
 
   # The release puts the standalone binary for the platform in libexec/. It is not in git.

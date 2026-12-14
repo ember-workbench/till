@@ -16,11 +16,11 @@
   "author": "Joe Gaudet joe@joegaudet.com",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/joegaudet/till.git",
+    "url": "git+https://github.com/ember-workbench/till.git",
     "directory": "packages/node"
   },
   "homepage": "https://ember-workbench.dev/till/",
-  "bugs": "https://github.com/joegaudet/till/issues",
+  "bugs": "https://github.com/ember-workbench/till/issues",
   "type": "module",
   "types": "./dist/index.d.ts",
   "exports": {

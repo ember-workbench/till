@@ -32,7 +32,7 @@ import {
 } from './workbench-works-on/works-on.mjs'
 
 export const ORIGIN = 'https://ember-workbench.dev/till/'
-const GITHUB = 'https://github.com/joegaudet/till'
+const GITHUB = 'https://github.com/ember-workbench/till'
 const PICO = 'https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css'
 const FONTS = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap'
 

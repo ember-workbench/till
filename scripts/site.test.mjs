@@ -191,7 +191,7 @@ test('each page has the sibling nav and the Ember Workbench footer', () => {
     const html = read(page)
     assert.match(html, /<nav class="site-nav" aria-label="Site">/, page)
     assert.match(html, /<li class="brand">/, page)
-    assert.match(html, /href="https:\/\/github\.com\/joegaudet\/till"/, page)
+    assert.match(html, /href="https:\/\/github\.com\/ember-workbench\/till"/, page)
     assert.match(html, /<footer class="wb-footer">/, page)
     assert.match(html, /Ember Workbench<\/a>/, page)
     assert.ok(
@@ -367,8 +367,8 @@ test('workbench-footer.json renders the footer from the build, with no targets',
   assert.equal(config.name, 'Till')
   assert.deepEqual(config.links, [
     ['Guide', 'guide/'],
-    ['GitHub', 'https://github.com/joegaudet/till'],
-    ['Contributing', 'https://github.com/joegaudet/till/blob/main/CONTRIBUTING.md'],
+    ['GitHub', 'https://github.com/ember-workbench/till'],
+    ['Contributing', 'https://github.com/ember-workbench/till/blob/main/CONTRIBUTING.md'],
   ])
   const family = JSON.parse(
     readFileSync(join(root, 'scripts/workbench-footer/family.json'), 'utf8'),
