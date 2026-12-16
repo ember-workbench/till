@@ -3,6 +3,10 @@
 Contributor guide: [CONTRIBUTING.md](CONTRIBUTING.md). The gates are in its "The gate" section.
 Run them. Do not assume them.
 
+## Skillsaw
+
+When working in this repository, use the Skillsaw skills that apply to your task.
+
 The design is in `docs/one-pagers/2026-12-03-till/` and `docs/adr/`. Do not reopen a decision
 that an ADR records without a question to Joe. If a prototype shows that a decision is wrong, say
 so, and write a new ADR.
