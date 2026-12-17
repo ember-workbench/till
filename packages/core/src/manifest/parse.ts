@@ -6,25 +6,15 @@ import { parseDocument } from 'yaml'
 import { parseValue } from '../references.js'
 import type { Kind, TypeName } from '../types.js'
 import { CoercionError, KINDS, TYPE_NAMES, typeFor } from '../types.js'
-import type {
-  EnvironmentModel,
-  GenModel,
-  KeyModel,
-  LiveModel,
-  ManifestError,
-  ManifestModel,
-  ParseResult,
-  Publisher,
-  TargetModel,
-  TargetType,
-  ValueModel,
-} from './model.js'
-import { LIVE_EVENTS, PUBLISHERS, TARGET_TYPES } from './model.js'
+import type { EnvironmentModel, KeyModel, ManifestModel, ParseResult, ValueModel } from './model.js'
+import { readGen, readLive, readTargets } from './read-targets.js'
+import type { Raw, RawMap } from './read-util.js'
+import { Report, isList, isMap, isOneOf, isText } from './read-util.js'
+
+export { parseInterval } from './read-util.js'
 
 const ENV_NAME = /^[a-z][a-z0-9_-]*$/
 const KEY_NAME = /^[A-Z][A-Z0-9_]*$/
-const INTERVAL = /^([0-9]+)(ms|s|m|h)$/
-const LIVE_URL = /^(wss?|https?):\/\/\S+$/
 const TOP_LEVEL = ['version', 'environments', 'keys', 'targets', 'live', 'gen']
 const ENV_FIELDS: Record<string, string[]> = {
   aws: ['region', 'profile'],
@@ -32,45 +22,6 @@ const ENV_FIELDS: Record<string, string[]> = {
   vault: ['address', 'namespace'],
 }
 const KEY_FIELDS = ['kind', 'type', 'values', 'default', 'optional', 'description']
-const TARGET_OWN_FIELDS = ['type', 'token', 'environments', 'kinds']
-const LIVE_FIELDS = ['publish', 'url', 'token', 'interval', 'events', 'sync_on_change']
-const GEN_FIELDS = ['ts', 'ruby', 'python']
-const TARGET_FIELDS: Record<TargetType, { required: string[]; optional: string[] }> = {
-  vercel: { required: ['project'], optional: ['team'] },
-  netlify: { required: ['site', 'account'], optional: [] },
-  heroku: { required: [], optional: [] },
-  render: { required: [], optional: [] },
-  fly: { required: [], optional: [] },
-  github: { required: ['repo'], optional: [] },
-  cloudflare: { required: ['account'], optional: [] },
-}
-
-type Raw = string | null | Raw[] | { [key: string]: Raw }
-type RawMap = { [key: string]: Raw }
-
-const isMap = (v: Raw | undefined): v is RawMap =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const isList = (v: Raw | undefined): v is Raw[] => Array.isArray(v)
-const isText = (v: Raw | undefined): v is string => typeof v === 'string'
-const isOneOf = (list: readonly string[], v: Raw | undefined): v is string =>
-  isText(v) && list.includes(v)
-
-const MS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }
-
-/** `60s` and the like, in milliseconds, or `null`. */
-export function parseInterval(text: string): number | null {
-  const match = INTERVAL.exec(text)
-  return match ? Number(match[1]) * MS[match[2]!]! : null
-}
-
-/** The errors of one parse, in the order that the checks find them. */
-class Report {
-  readonly errors: ManifestError[] = []
-
-  fail(code: string, path: string, message: string): void {
-    this.errors.push({ code, path, message })
-  }
-}
 
 // Environments.
 
@@ -80,8 +31,7 @@ const isTextMap = (v: Raw | undefined, allowed: string[]): boolean =>
 function readEnvironmentField(
   env: EnvironmentModel,
   path: string,
-  field: string,
-  value: Raw,
+  [field, value]: [string, Raw],
   report: Report,
 ): void {
   if (field === 'local') {
@@ -112,8 +62,7 @@ function readEnvironment(name: string, raw: Raw, report: Report): EnvironmentMod
     return null
   }
   const env: EnvironmentModel = { name, local: false }
-  for (const [field, value] of Object.entries(settings))
-    readEnvironmentField(env, path, field, value, report)
+  for (const entry of Object.entries(settings)) readEnvironmentField(env, path, entry, report)
   return env
 }
 
@@ -224,8 +173,7 @@ function readDefault(input: KeyInput, keyType: KeyType, report: Report): string 
 
 function readEnvironmentValue(
   input: KeyInput,
-  field: string,
-  value: Raw,
+  [field, value]: [string, Raw],
   sets: EnvironmentSets,
   report: Report,
 ): ValueModel | undefined {
@@ -269,6 +217,12 @@ function checkMissingValues(key: KeyModel, input: KeyInput, sets: EnvironmentSet
   }
 }
 
+function checkOptional(input: KeyInput, report: Report): void {
+  const { optional } = input.raw
+  if (optional !== undefined && optional !== 'true' && optional !== 'false')
+    report.fail('E027', `${input.path}.optional`, 'optional must be true or false')
+}
+
 function readKey(name: string, raw: Raw, sets: EnvironmentSets, report: Report): KeyModel | null {
   const path = `keys.${name}`
   if (!KEY_NAME.test(name))
@@ -289,14 +243,13 @@ function readKey(name: string, raw: Raw, sets: EnvironmentSets, report: Report):
     values_by_env: {},
   }
   if (keyType.values) key.values = keyType.values
-  if (raw.optional !== undefined && raw.optional !== 'true' && raw.optional !== 'false')
-    report.fail('E027', `${path}.optional`, 'optional must be true or false')
+  checkOptional(input, report)
   if (isText(raw.description)) key.description = raw.description
   const def = readDefault(input, keyType, report)
   if (def !== undefined) key.default = def
-  for (const [field, value] of Object.entries(raw)) {
-    const parsed = readEnvironmentValue(input, field, value, sets, report)
-    if (parsed) key.values_by_env[field] = parsed
+  for (const entry of Object.entries(raw)) {
+    const parsed = readEnvironmentValue(input, entry, sets, report)
+    if (parsed) key.values_by_env[entry[0]] = parsed
   }
   checkMissingValues(key, input, sets, report)
   return key
@@ -313,208 +266,6 @@ function readKeys(raw: Raw | undefined, sets: EnvironmentSets, report: Report): 
     if (key) keys.push(key)
   }
   return keys
-}
-
-// Targets.
-
-function readTargetOptions(
-  raw: RawMap,
-  type: TargetType,
-  path: string,
-  report: Report,
-): Record<string, string> {
-  const fields = TARGET_FIELDS[type]
-  const known = [...fields.required, ...fields.optional]
-  const options: Record<string, string> = {}
-  for (const [field, value] of Object.entries(raw)) {
-    if (TARGET_OWN_FIELDS.includes(field)) continue
-    if (!known.includes(field))
-      report.fail('E040', `${path}.${field}`, `unknown ${type} target field "${field}"`)
-    else if (!isText(value)) report.fail('E040', `${path}.${field}`, `${field} must be text`)
-    else options[field] = value
-  }
-  for (const field of fields.required)
-    if (!(field in options))
-      report.fail('E040', `${path}.${field}`, `a ${type} target needs ${field}`)
-  return options
-}
-
-/** A token is a reference or `env:NAME`, never a literal. */
-const isTokenText = (token: string): boolean =>
-  token.startsWith('env:') || parseValue(token).type === 'reference'
-
-function readTargetToken(raw: Raw | undefined, path: string, report: Report): string | null {
-  if (!isText(raw)) {
-    report.fail('E040', `${path}.token`, 'a target needs a token: a reference or env:NAME')
-    return null
-  }
-  if (!isTokenText(raw))
-    report.fail(
-      'E040',
-      `${path}.token`,
-      'the token must be a reference or env:NAME, never a literal',
-    )
-  return raw
-}
-
-function readTargetEnvironments(
-  raw: Raw | undefined,
-  valid: Set<string>,
-  path: string,
-  report: Report,
-): Record<string, string> {
-  const map: Record<string, string> = {}
-  if (!isMap(raw) || Object.keys(raw).length === 0) {
-    report.fail(
-      'E040',
-      `${path}.environments`,
-      'a target needs environments: a map of manifest environment to target environment',
-    )
-    return map
-  }
-  for (const [env, value] of Object.entries(raw)) {
-    const envPath = `${path}.environments.${env}`
-    if (!valid.has(env))
-      report.fail('E040', envPath, `"${env}" is not an environment of the manifest`)
-    else if (!isText(value)) report.fail('E040', envPath, 'the target environment must be text')
-    else map[env] = value
-  }
-  return map
-}
-
-function readTargetKinds(raw: Raw | undefined, path: string, report: Report): Kind[] {
-  if (raw === undefined) return [...KINDS]
-  if (!isList(raw) || !raw.every(k => isOneOf(KINDS, k))) {
-    report.fail('E040', `${path}.kinds`, 'kinds must be a list of secret, server and public')
-    return [...KINDS]
-  }
-  return raw as Kind[]
-}
-
-function readTarget(
-  name: string,
-  raw: Raw,
-  valid: Set<string>,
-  report: Report,
-): TargetModel | null {
-  const path = `targets.${name}`
-  const before = report.errors.length
-  if (!isMap(raw)) {
-    report.fail('E040', path, 'a target must be a map')
-    return null
-  }
-  const type = raw.type
-  if (!isOneOf(TARGET_TYPES, type)) {
-    report.fail('E040', `${path}.type`, `type must be one of: ${TARGET_TYPES.join(', ')}`)
-    return null
-  }
-  const options = readTargetOptions(raw, type as TargetType, path, report)
-  const token = readTargetToken(raw.token, path, report)
-  const environments = readTargetEnvironments(raw.environments, valid, path, report)
-  const kinds = readTargetKinds(raw.kinds, path, report)
-  if (report.errors.length !== before || token === null) return null
-  return { name, type: type as TargetType, token, environments, kinds, options }
-}
-
-function readTargets(raw: Raw | undefined, valid: Set<string>, report: Report): TargetModel[] {
-  if (raw === undefined) return []
-  if (!isMap(raw)) {
-    report.fail('E040', 'targets', 'targets must be a map')
-    return []
-  }
-  const targets: TargetModel[] = []
-  for (const [name, value] of Object.entries(raw)) {
-    const target = readTarget(name, value, valid, report)
-    if (target) targets.push(target)
-  }
-  return targets
-}
-
-// Live updates.
-
-function checkLiveToken(token: Raw | undefined, report: Report): void {
-  if (token !== undefined && (!isText(token) || !isTokenText(token)))
-    report.fail('E050', 'live.token', 'the token must be a reference or env:NAME')
-}
-
-function readLiveInterval(raw: Raw | undefined, report: Report): number | null {
-  const interval = raw === undefined ? 60_000 : isText(raw) ? parseInterval(raw) : null
-  if (interval === null)
-    report.fail('E050', 'live.interval', 'interval must be a number and a unit, for example 60s')
-  return interval
-}
-
-/** The target names that `sync_on_change` lists. A name must be a target of the manifest. */
-function readSyncOnChange(
-  raw: Raw | undefined,
-  targets: Raw | undefined,
-  report: Report,
-): string[] | null {
-  const list = raw === undefined ? [] : raw
-  if (!isList(list) || !list.every(isText)) {
-    report.fail('E050', 'live.sync_on_change', 'sync_on_change must be a list of target names')
-    return null
-  }
-  for (const name of list)
-    if (!(isMap(targets) && name in targets))
-      report.fail('E050', 'live.sync_on_change', `"${name}" is not a target`)
-  return list
-}
-
-/** Checks the fields in order, and gives the interval that it read. */
-function checkLiveFields(raw: RawMap, report: Report): number | null {
-  for (const field of Object.keys(raw))
-    if (!LIVE_FIELDS.includes(field))
-      report.fail('E050', `live.${field}`, `unknown live field "${field}"`)
-  if (!isOneOf(PUBLISHERS, raw.publish))
-    report.fail('E050', 'live.publish', `publish must be one of: ${PUBLISHERS.join(', ')}`)
-  if (!isText(raw.url) || !LIVE_URL.test(raw.url))
-    report.fail('E050', 'live.url', 'url must be a ws, wss, http or https URL')
-  checkLiveToken(raw.token, report)
-  const interval = readLiveInterval(raw.interval, report)
-  if (raw.events !== undefined && !isOneOf(LIVE_EVENTS, raw.events))
-    report.fail('E050', 'live.events', `events must be one of: ${LIVE_EVENTS.join(', ')}`)
-  return interval
-}
-
-function readLive(raw: Raw | undefined, targets: Raw | undefined, report: Report) {
-  if (raw === undefined) return undefined
-  if (!isMap(raw)) {
-    report.fail('E050', 'live', 'live must be a map')
-    return undefined
-  }
-  const before = report.errors.length
-  const interval = checkLiveFields(raw, report)
-  const syncOnChange = readSyncOnChange(raw.sync_on_change, targets, report)
-  if (report.errors.length !== before) return undefined
-  const live = {
-    publish: raw.publish as Publisher,
-    url: raw.url as string,
-    ...(raw.token === undefined ? {} : { token: raw.token as string }),
-    interval: interval!,
-    ...(raw.events === undefined ? {} : { events: raw.events as LiveModel['events'] & string }),
-    syncOnChange: syncOnChange as string[],
-  }
-  return live as LiveModel
-}
-
-// Generated code.
-
-function readGen(raw: Raw | undefined, report: Report): GenModel {
-  const gen: GenModel = {}
-  if (raw === undefined) return gen
-  if (!isMap(raw)) {
-    report.fail('E060', 'gen', 'gen must be a map')
-    return gen
-  }
-  for (const [field, value] of Object.entries(raw)) {
-    if (!GEN_FIELDS.includes(field))
-      report.fail('E060', `gen.${field}`, 'gen takes only: ts, ruby, python')
-    else if (!isText(value) || value === '')
-      report.fail('E060', `gen.${field}`, 'a gen path must be text')
-    else gen[field as keyof GenModel] = value
-  }
-  return gen
 }
 
 // The whole manifest.
