@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Iterator, Mapping
 from typing import Any, Literal
 
@@ -134,11 +135,14 @@ def test_public_config_of_an_env_with_a_missing_public_key_is_an_error() -> None
     assert str(info.value).splitlines()[0] == "Till: 2 keys are missing"
 
 
-def test_public_config_json_nests_900_objects() -> None:
+def test_public_config_json_nests_as_deep_as_the_first_version() -> None:
+    # Python 3.12 and later run a comprehension in the frame of its function. Python 3.11 uses one
+    # more frame for each level, in the first version too, so its limit is about 497.
+    depth = 900 if sys.version_info >= (3, 12) else 400
     value: Any = 1
-    for _ in range(900):
+    for _ in range(depth):
         value = {"a": value}
-    assert public_config_json({"N": value}) == '{"N":' + '{"a":' * 900 + "1" + "}" * 901
+    assert public_config_json({"N": value}) == '{"N":' + '{"a":' * depth + "1" + "}" * (depth + 1)
 
 
 class _Multidict:
