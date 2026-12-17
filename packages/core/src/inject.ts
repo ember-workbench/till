@@ -75,7 +75,7 @@ export function readPublicConfig(manifest: TypedManifest, config: unknown): Publ
     if (manifest.keys[name]?.kind !== 'public') out.unknown.push(name)
   for (const name of manifest.names) {
     const spec = manifest.keys[name]!
-    if (spec.kind === 'public') readPublicKey(name, spec, source[name], out)
+    if (spec.kind === 'public') readPublicKey([name, spec], source[name], out)
   }
   return out
 }
@@ -92,7 +92,7 @@ function coercePublic(spec: KeySpec, value: unknown): unknown {
   return spec.type.coerce(typeof value === 'string' ? value : JSON.stringify(value))
 }
 
-function readPublicKey(name: string, spec: KeySpec, value: unknown, out: PublicRead): void {
+function readPublicKey([name, spec]: [string, KeySpec], value: unknown, out: PublicRead): void {
   if (value === undefined || value === null) {
     if (spec.hasDefault) out.values[name] = spec.default
     return

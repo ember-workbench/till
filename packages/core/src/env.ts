@@ -58,6 +58,11 @@ function columns(rows: string[][]): string[] {
   )
 }
 
+/** The head of one group of problems, or `null` when the group is empty. */
+function headOf(count: number, state: string): string | null {
+  return count > 0 ? `${plural(count, 'key')} ${count === 1 ? 'is' : 'are'} ${state}` : null
+}
+
 /** The text of a report of missing and invalid keys. It names keys, never values. */
 export function formatProblems(
   missing: KeyProblem[],
@@ -65,11 +70,9 @@ export function formatProblems(
   options: { environment?: string; where?: string } = {},
 ): string {
   const scope = options.where ?? (options.environment ? `for ${options.environment}` : '')
-  const heads: string[] = []
-  if (missing.length > 0)
-    heads.push(`${plural(missing.length, 'key')} ${missing.length === 1 ? 'is' : 'are'} missing`)
-  if (invalid.length > 0)
-    heads.push(`${plural(invalid.length, 'key')} ${invalid.length === 1 ? 'is' : 'are'} not valid`)
+  const heads = [headOf(missing.length, 'missing'), headOf(invalid.length, 'not valid')].filter(
+    h => h !== null,
+  )
   const lines = [`${heads.join(', ')}${scope ? ` ${scope}` : ''}`]
   const rows = [
     ...missing.map(p => [p.key, p.kind, p.type]),

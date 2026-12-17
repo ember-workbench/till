@@ -98,9 +98,9 @@ function failAll(references: Reference[], error: StoreError, answers: Answers): 
 async function askProvider(
   provider: Provider,
   references: Reference[],
-  context: ProviderContext,
-  options: ResolveOptions,
+  run: Run,
 ): Promise<Answers | StoreError> {
+  const { context, options } = run
   try {
     return options.describeOnly
       ? await provider.describe(references, context)
@@ -138,7 +138,7 @@ async function readStore(run: Run, scheme: Scheme, batch: Map<string, Reference>
     failAll(references, error, run.answers)
     return
   }
-  const result = await askProvider(provider, references, run.context, run.options)
+  const result = await askProvider(provider, references, run)
   if (!(result instanceof Map)) {
     failAll(references, result, run.answers)
     return

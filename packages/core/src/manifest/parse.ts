@@ -30,10 +30,10 @@ const isTextMap = (v: Raw | undefined, allowed: string[]): boolean =>
 
 function readEnvironmentField(
   env: EnvironmentModel,
-  path: string,
   [field, value]: [string, Raw],
   report: Report,
 ): void {
+  const path = `environments.${env.name}`
   if (field === 'local') {
     if (value !== 'true' && value !== 'false')
       report.fail('E011', `${path}.local`, 'local must be true or false')
@@ -62,7 +62,7 @@ function readEnvironment(name: string, raw: Raw, report: Report): EnvironmentMod
     return null
   }
   const env: EnvironmentModel = { name, local: false }
-  for (const entry of Object.entries(settings)) readEnvironmentField(env, path, entry, report)
+  for (const entry of Object.entries(settings)) readEnvironmentField(env, entry, report)
   return env
 }
 
@@ -91,6 +91,7 @@ interface EnvironmentSets {
   /** The names of all environments, valid or not. */
   all: Set<string>
   local: Set<string>
+  report: Report
 }
 
 /** The fields of a key that each check reads. */
@@ -175,8 +176,8 @@ function readEnvironmentValue(
   input: KeyInput,
   [field, value]: [string, Raw],
   sets: EnvironmentSets,
-  report: Report,
 ): ValueModel | undefined {
+  const { report } = sets
   const path = `${input.path}.${field}`
   if (KEY_FIELDS.includes(field)) return undefined
   if (!sets.all.has(field)) {
@@ -193,23 +194,28 @@ function readEnvironmentValue(
     report.fail('E028', path, parsed.message)
     return undefined
   }
-  if (parsed.type === 'literal' && input.kind === 'secret' && !sets.local.has(field))
-    report.fail(
-      'E026',
-      path,
-      `a secret value cannot be a literal in "${field}": "${field}" is not local. Put the value in a store and use a reference.`,
-    )
+  if (parsed.type === 'literal') checkSecretLiteral(input, field, sets)
   return parsed
 }
 
-function checkMissingValues(key: KeyModel, input: KeyInput, sets: EnvironmentSets, report: Report) {
+/** A secret key has a literal only in a local environment. */
+function checkSecretLiteral(input: KeyInput, field: string, sets: EnvironmentSets): void {
+  if (input.kind !== 'secret' || sets.local.has(field)) return
+  sets.report.fail(
+    'E026',
+    `${input.path}.${field}`,
+    `a secret value cannot be a literal in "${field}": "${field}" is not local. Put the value in a store and use a reference.`,
+  )
+}
+
+function checkMissingValues(key: KeyModel, input: KeyInput, sets: EnvironmentSets) {
   // A key with a bad kind, or with a default (valid or not), has its own error already.
   const hasDefault = input.raw.default !== undefined && input.raw.default !== null
   if (!KINDS.includes(input.kind as Kind) || hasDefault || key.optional) return
   for (const env of sets.environments) {
     const value = input.raw[env.name]
     if (value === undefined || value === null)
-      report.fail(
+      sets.report.fail(
         'E029',
         `${input.path}.${env.name}`,
         `${key.name} has no value in ${env.name}, and no default. Add a value, a default, or optional: true.`,
@@ -223,7 +229,8 @@ function checkOptional(input: KeyInput, report: Report): void {
     report.fail('E027', `${input.path}.optional`, 'optional must be true or false')
 }
 
-function readKey(name: string, raw: Raw, sets: EnvironmentSets, report: Report): KeyModel | null {
+function readKey(name: string, raw: Raw, sets: EnvironmentSets): KeyModel | null {
+  const { report } = sets
   const path = `keys.${name}`
   if (!KEY_NAME.test(name))
     report.fail('E020', path, `"${name}" is not a valid key name (upper case, digits and _)`)
@@ -248,21 +255,22 @@ function readKey(name: string, raw: Raw, sets: EnvironmentSets, report: Report):
   const def = readDefault(input, keyType, report)
   if (def !== undefined) key.default = def
   for (const entry of Object.entries(raw)) {
-    const parsed = readEnvironmentValue(input, entry, sets, report)
+    const parsed = readEnvironmentValue(input, entry, sets)
     if (parsed) key.values_by_env[entry[0]] = parsed
   }
-  checkMissingValues(key, input, sets, report)
+  checkMissingValues(key, input, sets)
   return key
 }
 
-function readKeys(raw: Raw | undefined, sets: EnvironmentSets, report: Report): KeyModel[] {
+function readKeys(raw: Raw | undefined, sets: EnvironmentSets): KeyModel[] {
+  const { report } = sets
   if (!isMap(raw)) {
     report.fail('E003', 'keys', 'keys must be a map')
     return []
   }
   const keys: KeyModel[] = []
   for (const [name, value] of Object.entries(raw)) {
-    const key = readKey(name, value, sets, report)
+    const key = readKey(name, value, sets)
     if (key) keys.push(key)
   }
   return keys
@@ -293,12 +301,17 @@ function checkTopLevel(root: RawMap, report: Report): void {
   if (root.version !== '1') report.fail('E001', 'version', 'version must be 1')
 }
 
-function environmentSets(root: RawMap, environments: EnvironmentModel[]): EnvironmentSets {
+function environmentSets(
+  root: RawMap,
+  environments: EnvironmentModel[],
+  report: Report,
+): EnvironmentSets {
   return {
     environments,
     valid: new Set(environments.map(e => e.name)),
     all: new Set(isMap(root.environments) ? Object.keys(root.environments) : []),
     local: new Set(environments.filter(e => e.local).map(e => e.name)),
+    report,
   }
 }
 
@@ -313,8 +326,8 @@ export function parseManifest(text: string): ParseResult {
   const report = new Report()
   checkTopLevel(root, report)
   const environments = readEnvironments(root.environments, report)
-  const sets = environmentSets(root, environments)
-  const keys = readKeys(root.keys, sets, report)
+  const sets = environmentSets(root, environments, report)
+  const keys = readKeys(root.keys, sets)
   const targets = readTargets(root.targets, sets.valid, report)
   const live = readLive(root.live, root.targets, report)
   const gen = readGen(root.gen, report)
