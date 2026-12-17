@@ -7,7 +7,7 @@ import { MIN_SCAN_LENGTH, scanText } from '@till-ts/core'
 import type { Language } from '@till-ts/core/manifest'
 import { GENERATORS, parseManifest, resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Deps } from '../context.js'
+import type { Deps, Loaded, Parsed } from '../context.js'
 import {
   MANIFEST_NAME,
   UsageError,
@@ -18,6 +18,38 @@ import {
   style,
 } from '../context.js'
 
+type GenOutput = [Language, string]
+
+/** The text that Till writes for a file, and whether the file holds it now. */
+function genState(loaded: Loaded, [lang, path]: GenOutput) {
+  const file = resolvePath(loaded.dir, path)
+  const text = GENERATORS[lang](loaded.manifest)
+  return { file, text, current: existsSync(file) && readFileSync(file, 'utf8') === text }
+}
+
+/** Reports one generated file. It gives true when the file is not current. */
+function checkGenFile(deps: Deps, loaded: Loaded, output: GenOutput): boolean {
+  const s = style(deps.stdout, deps.env)
+  const { current } = genState(loaded, output)
+  deps.stdout.write(
+    `  ${current ? s.ok : s.bad} ${output[1]}${current ? ' is current' : ' is not current: run `till gen`'}\n`,
+  )
+  return !current
+}
+
+/** Writes one generated file when it is not current. It gives false: nothing is stale. */
+function writeGenFile(deps: Deps, loaded: Loaded, output: GenOutput): boolean {
+  const s = style(deps.stdout, deps.env)
+  const { file, text, current } = genState(loaded, output)
+  if (current) deps.stdout.write(`  ${s.ok} ${output[1]} is current\n`)
+  else {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text)
+    deps.stdout.write(`  ${s.ok} wrote ${output[1]}\n`)
+  }
+  return false
+}
+
 export async function gen(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
     flags: ['check'],
@@ -25,7 +57,6 @@ export async function gen(argv: string[], deps: Deps): Promise<number> {
     aliases: { f: 'manifest' },
   })
   const loaded = loadManifest(deps, args.values.get('manifest'))
-  const s = style(deps.stdout, deps.env)
   const outputs = Object.entries(loaded.manifest.gen) as [Language, string][]
   if (outputs.length === 0) {
     deps.stderr.write(
@@ -33,26 +64,9 @@ export async function gen(argv: string[], deps: Deps): Promise<number> {
     )
     return 1
   }
-  let stale = 0
-  for (const [lang, path] of outputs) {
-    const file = resolvePath(loaded.dir, path)
-    const text = GENERATORS[lang](loaded.manifest)
-    const current = existsSync(file) && readFileSync(file, 'utf8') === text
-    if (args.flags.has('check')) {
-      if (!current) stale++
-      deps.stdout.write(
-        `  ${current ? s.ok : s.bad} ${path}${current ? ' is current' : ' is not current: run `till gen`'}\n`,
-      )
-      continue
-    }
-    if (current) deps.stdout.write(`  ${s.ok} ${path} is current\n`)
-    else {
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, text)
-      deps.stdout.write(`  ${s.ok} wrote ${path}\n`)
-    }
-  }
-  return stale > 0 ? 1 : 0
+  const handle = args.flags.has('check') ? checkGenFile : writeGenFile
+  const stale = outputs.filter(output => handle(deps, loaded, output))
+  return stale.length > 0 ? 1 : 0
 }
 
 const SKIP = new Set(['node_modules', '.git'])
@@ -77,6 +91,37 @@ export function scanDirectory(dir: string, secrets: ScanSecret[], base = dir): S
   return finds
 }
 
+/** The secret values that the scan looks for: from the env under `till run`, else from the stores. */
+async function secretsToScan(deps: Deps, loaded: Loaded, args: Parsed): Promise<ScanSecret[]> {
+  const secretKeys = loaded.manifest.keys.filter(k => k.kind === 'secret')
+  // Under `till run` the values are in the env already: no store is read again.
+  if (args.flags.has('from-env') || deps.env.TILL_RUN === '1')
+    return secretKeys
+      .filter(k => deps.env[k.name] !== undefined)
+      .map(k => ({ key: k.name, value: deps.env[k.name]! }))
+  const chosen = chooseEnv(deps, loaded, args.values.get('env'))
+  const result = await resolveEnvironment(
+    loaded.manifest,
+    chosen.environment,
+    deps.providers,
+    chosen.context,
+    { keys: secretKeys.map(k => k.name) },
+  )
+  return result.keys.filter(r => r.raw !== undefined).map(r => ({ key: r.key.name, value: r.raw! }))
+}
+
+function printFinds(deps: Deps, dir: string, finds: ScanFind[]): void {
+  const s = style(deps.stdout, deps.env)
+  deps.stderr.write(`[till] scan of ${dir}: ${plural(finds.length, 'secret value')} found\n`)
+  for (const find of finds)
+    deps.stderr.write(
+      `  ${s.bad} ${find.key} (secret) in ${find.file}${find.form === 'text' ? '' : ` (${find.form})`}\n`,
+    )
+  deps.stderr.write(
+    'Remove the value from browser code. If an older build shipped it, rotate the key.\n',
+  )
+}
+
 export async function scan(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
     flags: ['from-env'],
@@ -89,41 +134,14 @@ export async function scan(argv: string[], deps: Deps): Promise<number> {
   if (!existsSync(root) || !statSync(root).isDirectory())
     throw new UsageError(`${dir} is not a directory`, 1)
   const loaded = loadManifest(deps, args.values.get('manifest'))
-  const secretKeys = loaded.manifest.keys.filter(k => k.kind === 'secret')
-  let secrets: ScanSecret[]
-  // Under `till run` the values are in the env already: no store is read again.
-  if (args.flags.has('from-env') || deps.env.TILL_RUN === '1') {
-    secrets = secretKeys
-      .filter(k => deps.env[k.name] !== undefined)
-      .map(k => ({ key: k.name, value: deps.env[k.name]! }))
-  } else {
-    const chosen = chooseEnv(deps, loaded, args.values.get('env'))
-    const result = await resolveEnvironment(
-      loaded.manifest,
-      chosen.environment,
-      deps.providers,
-      chosen.context,
-      { keys: secretKeys.map(k => k.name) },
-    )
-    secrets = result.keys
-      .filter(r => r.raw !== undefined)
-      .map(r => ({ key: r.key.name, value: r.raw! }))
-  }
+  const secrets = await secretsToScan(deps, loaded, args)
   const checked = secrets.filter(s => s.value.length >= MIN_SCAN_LENGTH)
   const finds = scanDirectory(root, checked)
-  const s = style(deps.stdout, deps.env)
   if (finds.length === 0) {
     deps.stdout.write(`[till] scan of ${dir}: ${plural(checked.length, 'secret value')}, 0 found\n`)
     return 0
   }
-  deps.stderr.write(`[till] scan of ${dir}: ${plural(finds.length, 'secret value')} found\n`)
-  for (const find of finds)
-    deps.stderr.write(
-      `  ${s.bad} ${find.key} (secret) in ${find.file}${find.form === 'text' ? '' : ` (${find.form})`}\n`,
-    )
-  deps.stderr.write(
-    'Remove the value from browser code. If an older build shipped it, rotate the key.\n',
-  )
+  printFinds(deps, dir, finds)
   return 1
 }
 
@@ -169,71 +187,85 @@ const yamlText = (value: string) =>
     ? value
     : JSON.stringify(value)
 
+const HEAD_LINES = [
+  '# till.yml: the contract of the env of this app. It holds references to stores, never secret values.',
+  '# Docs: https://ember-workbench.dev/till/guide/manifest.html',
+  'version: 1',
+  '',
+  'environments:',
+  '  development: { local: true }   # literal secrets are permitted only here',
+  '  production: {}',
+  '',
+  'keys:',
+]
+
+const exampleKeyLines = (app: string) => [
+  '  DATABASE_URL:',
+  '    kind: secret',
+  '    type: url',
+  `    development: postgres://localhost/${app}_dev`,
+  `    production: aws-sm://${app}/production#database_url`,
+  '',
+  '  WEB_CONCURRENCY:',
+  '    kind: server',
+  '    type: int',
+  '    default: 2',
+  '',
+]
+
+/** The app name and the 1Password vault of the references that `till init` writes. */
+interface Names {
+  app: string
+  vault: string
+}
+
+/** The lines of one key of a .env file. A secret gets references, and the others a default. */
+function envKeyLines([name, value]: [string, string], names: Names): string[] {
+  const { app, vault } = names
+  const g = guess(name, value)
+  const lines = [`  ${name}:`, `    kind: ${g.kind}`]
+  if (g.type !== 'string') lines.push(`    type: ${g.type}`)
+  if (g.kind === 'secret')
+    lines.push(
+      `    development: op://${vault}/${app}/${name.toLowerCase()}`,
+      `    production: aws-sm://${app}/production#${name.toLowerCase()}`,
+    )
+  else lines.push(`    default: ${yamlText(value)}`)
+  lines.push('')
+  return lines
+}
+
+/** The key lines of a .env file, and the count of its secrets. */
+function fromEnvFile(deps: Deps, from: string, names: Names): { lines: string[]; secrets: number } {
+  const file = resolvePath(deps.cwd, from)
+  if (!existsSync(file)) throw new UsageError(`${from} is not found`, 1)
+  const entries = parseDotenv(readFileSync(file, 'utf8'))
+  const lines = entries.flatMap(entry => envKeyLines(entry, names))
+  const secrets = entries.filter(([name, value]) => guess(name, value).kind === 'secret').length
+  return { lines: entries.length === 0 ? ['  {}'] : lines, secrets }
+}
+
+function initMessage(text: string, from: string | undefined, secrets: number): string {
+  const wrote = `Wrote ${MANIFEST_NAME}${from ? ` from ${from}: ${plural(text.split('\n    kind:').length - 1, 'key')}` : ''}.\n`
+  if (secrets === 0)
+    return `${wrote}Next: change the references to your stores, then run \`till check\`.\n`
+  return `${wrote}${plural(secrets, 'secret')} now ${secrets === 1 ? 'has' : 'have'} a reference, not the value from ${from}. Put each value in the store, then run \`till check\`.\nThen delete ${from}: till.yml replaces it.\n`
+}
+
 export async function init(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, { flags: ['force'], values: ['from', 'vault'] })
   const path = join(deps.cwd, MANIFEST_NAME)
   if (existsSync(path) && !args.flags.has('force'))
     throw new UsageError(`${MANIFEST_NAME} is there already. Use --force to write over it.`, 1)
   const app = deps.cwd.split(/[\\/]/).pop() || 'app'
-  const opVault = args.values.get('vault') ?? 'Development'
-  const lines = [
-    '# till.yml: the contract of the env of this app. It holds references to stores, never secret values.',
-    '# Docs: https://ember-workbench.dev/till/guide/manifest.html',
-    'version: 1',
-    '',
-    'environments:',
-    '  development: { local: true }   # literal secrets are permitted only here',
-    '  production: {}',
-    '',
-    'keys:',
-  ]
-  let secrets = 0
   const from = args.values.get('from')
-  if (from) {
-    const file = resolvePath(deps.cwd, from)
-    if (!existsSync(file)) throw new UsageError(`${from} is not found`, 1)
-    const entries = parseDotenv(readFileSync(file, 'utf8'))
-    for (const [name, value] of entries) {
-      const g = guess(name, value)
-      lines.push(`  ${name}:`, `    kind: ${g.kind}`)
-      if (g.type !== 'string') lines.push(`    type: ${g.type}`)
-      if (g.kind === 'secret') {
-        secrets++
-        lines.push(`    development: op://${opVault}/${app}/${name.toLowerCase()}`)
-        lines.push(`    production: aws-sm://${app}/production#${name.toLowerCase()}`)
-      } else {
-        lines.push(`    default: ${yamlText(value)}`)
-      }
-      lines.push('')
-    }
-    if (entries.length === 0) lines.push('  {}')
-  } else {
-    lines.push(
-      '  DATABASE_URL:',
-      '    kind: secret',
-      '    type: url',
-      `    development: postgres://localhost/${app}_dev`,
-      `    production: aws-sm://${app}/production#database_url`,
-      '',
-      '  WEB_CONCURRENCY:',
-      '    kind: server',
-      '    type: int',
-      '    default: 2',
-      '',
-    )
-  }
-  lines.push('gen:', '  ts: till.gen.ts', '')
-  const text = lines.join('\n')
+  const keys = from
+    ? fromEnvFile(deps, from, { app, vault: args.values.get('vault') ?? 'Development' })
+    : { lines: exampleKeyLines(app), secrets: 0 }
+  const text = [...HEAD_LINES, ...keys.lines, 'gen:', '  ts: till.gen.ts', ''].join('\n')
   if (!parseManifest(text).ok)
     throw new Error('till init wrote a manifest that is not valid. This is a bug.')
   writeFileSync(path, text)
-  deps.stdout.write(
-    `Wrote ${MANIFEST_NAME}${from ? ` from ${from}: ${plural(text.split('\n    kind:').length - 1, 'key')}` : ''}.\n`,
-  )
-  if (secrets > 0)
-    deps.stdout.write(
-      `${plural(secrets, 'secret')} now ${secrets === 1 ? 'has' : 'have'} a reference, not the value from ${from}. Put each value in the store, then run \`till check\`.\nThen delete ${from}: till.yml replaces it.\n`,
-    )
-  else deps.stdout.write('Next: change the references to your stores, then run `till check`.\n')
+  deps.stdout.write(initMessage(text, from, keys.secrets))
   return 0
 }

@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { ResolveResult } from '@till-ts/core/manifest'
 import { resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Chosen, Deps } from '../context.js'
+import type { Chosen, Deps, Parsed } from '../context.js'
 import {
   UsageError,
   chooseEnv,
@@ -49,6 +49,197 @@ export function redactor(secrets: { key: string; value: string }[]) {
 
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
+/** What stays the same for the life of `till run`. */
+interface RunContext {
+  deps: Deps
+  chosen: Chosen
+  command: string[]
+  redact: boolean
+  say: (text: string) => void
+  onChange: string | undefined
+  interval: number
+  maxDelay: number
+}
+
+/** What changes: the child, the values it got, and the end of the run. */
+interface RunState {
+  child: ChildProcess
+  result: ResolveResult
+  restarting: boolean
+  stop: boolean
+  finish: (code: number) => void
+}
+
+const childEnv = (ctx: RunContext, r: ResolveResult) => ({
+  ...ctx.deps.env,
+  ...r.envVars,
+  TILL_ENV: ctx.chosen.environment.name,
+  TILL_RUN: '1',
+})
+
+const secretsOf = (r: ResolveResult) =>
+  r.keys
+    .filter(k => k.key.kind === 'secret' && k.raw !== undefined)
+    .map(k => ({ key: k.key.name, value: k.raw! }))
+
+function start(ctx: RunContext, r: ResolveResult): ChildProcess {
+  const { deps } = ctx
+  const child = deps.spawn(ctx.command[0]!, ctx.command.slice(1), {
+    env: childEnv(ctx, r),
+    stdio: ctx.redact ? ['inherit', 'pipe', 'pipe'] : 'inherit',
+    shell: process.platform === 'win32',
+  })
+  if (ctx.redact) {
+    for (const [from, to] of [
+      [child.stdout, deps.stdout],
+      [child.stderr, deps.stderr],
+    ] as const) {
+      const mask = redactor(secretsOf(r))
+      from?.setEncoding('utf8')
+      from?.on('data', (chunk: string) => to.write(mask.push(chunk)))
+      from?.on('end', () => to.write(mask.end()))
+    }
+  }
+  return child
+}
+
+const exited = (c: ChildProcess) =>
+  new Promise<number>(resolve =>
+    c.on('exit', (code, signal) =>
+      resolve(code ?? (signal ? 128 + (signalNumber(signal) ?? 1) : 1)),
+    ),
+  )
+
+/** The run ends with the exit code of the child, unless the child is old or is restarting. */
+async function follow(state: RunState, c: ChildProcess): Promise<void> {
+  const code = await exited(c)
+  if (state.restarting || c !== state.child) return
+  state.stop = true
+  state.finish(code)
+}
+
+async function describe(ctx: RunContext) {
+  const { chosen } = ctx
+  return resolveEnvironment(
+    chosen.manifest,
+    chosen.environment,
+    ctx.deps.providers,
+    chosen.context,
+    {
+      describeOnly: true,
+    },
+  )
+}
+
+/** The versions of the keys, or `undefined` when the stores cannot be read. */
+async function readVersions(ctx: RunContext): Promise<Map<string, string> | undefined> {
+  try {
+    return versionsOf(await describe(ctx))
+  } catch {
+    return undefined
+  }
+}
+
+function changedKeys(before: Map<string, string>, after: Map<string, string>): string[] {
+  return [...after].filter(([k, v]) => before.get(k) !== v).map(([k]) => k)
+}
+
+/** Stops the child, waits for its end, and starts it again with the new values. */
+async function restart(ctx: RunContext, state: RunState, changed: string[]): Promise<void> {
+  const { deps, say } = ctx
+  const delay = Math.round(deps.random() * ctx.maxDelay)
+  say(`Till: ${changed.join(', ')} changed. Restart ${ctx.command[0]} in ${seconds(delay)}.`)
+  await deps.sleep(delay)
+  if (state.stop) return
+  state.restarting = true
+  const old = state.child
+  const done = exited(old)
+  old.kill('SIGTERM')
+  await done
+  state.child = start(ctx, state.result)
+  state.restarting = false
+  void follow(state, state.child)
+}
+
+/** Runs the `--on-change` command, or restarts the child, with the values that changed. */
+async function reload(ctx: RunContext, state: RunState, changed: string[]): Promise<void> {
+  const { deps, chosen, say } = ctx
+  const fresh = await resolveEnvironment(
+    chosen.manifest,
+    chosen.environment,
+    deps.providers,
+    chosen.context,
+  )
+  if (!fresh.ok) {
+    say(
+      `Till: ${changed.join(', ')} changed, but ${summary(fresh)} The command keeps the old values.`,
+    )
+    return
+  }
+  state.result = fresh
+  if (!ctx.onChange) return restart(ctx, state, changed)
+  say(`Till: ${changed.join(', ')} changed. Run ${ctx.onChange}.`)
+  const hook = deps.spawn(ctx.onChange, [], {
+    env: childEnv(ctx, fresh),
+    stdio: 'inherit',
+    shell: true,
+  })
+  await exited(hook)
+}
+
+async function watchVersions(ctx: RunContext, state: RunState): Promise<void> {
+  let versions = versionsOf(await describe(ctx))
+  while (!state.stop) {
+    await ctx.deps.sleep(ctx.interval)
+    if (state.stop) return
+    const next = await readVersions(ctx)
+    if (!next) continue
+    const changed = changedKeys(versions, next)
+    if (changed.length === 0) continue
+    versions = next
+    await reload(ctx, state, changed)
+  }
+}
+
+function failedStart(ctx: RunContext, result: ResolveResult): number {
+  const { stderr } = ctx.deps
+  const s = style(stderr, ctx.deps.env)
+  stderr.write(`${header(ctx.chosen)}\n`)
+  for (const line of keyLines(result, s)) stderr.write(`${line}\n`)
+  stderr.write(`\n${summary(result)} ${ctx.command[0]} did not start. No value was printed.\n`)
+  return 1
+}
+
+function announce(ctx: RunContext, result: ResolveResult, elapsed: number): void {
+  const { say, command } = ctx
+  const s = style(ctx.deps.stderr, ctx.deps.env)
+  say(header(ctx.chosen))
+  const groups = sourceGroups(result).map(([label, n]) => [s.ok, label, plural(n, 'key')])
+  for (const line of table(groups, '  ')) say(line)
+  say(
+    `  ${s.ok} ${result.keys.length} of ${plural(result.keys.length, 'key')} resolved, types valid · ${seconds(elapsed)}`,
+  )
+  say(
+    `Start ${command.join(' ')} with ${plural(Object.keys(result.envVars).length, 'env var')}. No file written.`,
+  )
+}
+
+function makeContext(args: Parsed, deps: Deps, chosen: Chosen, command: string[]): RunContext {
+  const interval = parseInterval(args.values.get('interval') ?? '')
+  return {
+    deps,
+    chosen,
+    command,
+    redact: args.flags.has('redact') || (deps.env.CI === 'true' && !args.flags.has('no-redact')),
+    say: text => {
+      if (!args.flags.has('quiet')) deps.stderr.write(`${text}\n`)
+    },
+    onChange: args.values.get('on-change'),
+    interval: interval ?? chosen.manifest.live?.interval ?? 60_000,
+    maxDelay: parseInterval(args.values.get('restart-delay') ?? '') ?? 30_000,
+  }
+}
+
 export async function run(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
     flags: ['redact', 'no-redact', 'watch', 'quiet'],
@@ -62,158 +253,31 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
     loadManifest(deps, args.values.get('manifest')),
     args.values.get('env'),
   )
-  const s = style(deps.stderr, deps.env)
-  const say = (text: string) => {
-    if (!args.flags.has('quiet')) deps.stderr.write(`${text}\n`)
-  }
+  const ctx = makeContext(args, deps, chosen, command)
 
   const started = deps.now()
-  let result = await resolveEnvironment(
+  const result = await resolveEnvironment(
     chosen.manifest,
     chosen.environment,
     deps.providers,
     chosen.context,
   )
-  if (!result.ok) {
-    deps.stderr.write(`${header(chosen)}\n`)
-    for (const line of keyLines(result, s)) deps.stderr.write(`${line}\n`)
-    deps.stderr.write(`\n${summary(result)} ${command[0]} did not start. No value was printed.\n`)
-    return 1
+  if (!result.ok) return failedStart(ctx, result)
+  announce(ctx, result, deps.now() - started)
+
+  const state: RunState = {
+    child: start(ctx, result),
+    result,
+    restarting: false,
+    stop: false,
+    finish: () => undefined,
   }
-  say(header(chosen))
-  for (const line of table(
-    sourceGroups(result).map(([label, n]) => [s.ok, label, plural(n, 'key')]),
-    '  ',
-  ))
-    say(line)
-  say(
-    `  ${s.ok} ${result.keys.length} of ${plural(result.keys.length, 'key')} resolved, types valid · ${seconds(deps.now() - started)}`,
-  )
-  say(
-    `Start ${command.join(' ')} with ${plural(Object.keys(result.envVars).length, 'env var')}. No file written.`,
-  )
-
-  const redact =
-    args.flags.has('redact') || (deps.env.CI === 'true' && !args.flags.has('no-redact'))
-  const childEnv = (r: ResolveResult) => ({
-    ...deps.env,
-    ...r.envVars,
-    TILL_ENV: chosen.environment.name,
-    TILL_RUN: '1',
-  })
-  const secretsOf = (r: ResolveResult) =>
-    r.keys
-      .filter(k => k.key.kind === 'secret' && k.raw !== undefined)
-      .map(k => ({ key: k.key.name, value: k.raw! }))
-
-  const start = (r: ResolveResult): ChildProcess => {
-    const child = deps.spawn(command[0]!, command.slice(1), {
-      env: childEnv(r),
-      stdio: redact ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-      shell: process.platform === 'win32',
-    })
-    if (redact) {
-      for (const [from, to] of [
-        [child.stdout, deps.stdout],
-        [child.stderr, deps.stderr],
-      ] as const) {
-        const mask = redactor(secretsOf(r))
-        from?.setEncoding('utf8')
-        from?.on('data', (chunk: string) => to.write(mask.push(chunk)))
-        from?.on('end', () => to.write(mask.end()))
-      }
-    }
-    return child
-  }
-
-  let child = start(result)
-  let restarting = false
-  const forward = (signal: NodeJS.Signals) => () => child.kill(signal)
-  const handlers = SIGNALS.map(signal => [signal, forward(signal)] as const)
+  const handlers = SIGNALS.map(signal => [signal, () => state.child.kill(signal)] as const)
   for (const [signal, handler] of handlers) process.on(signal, handler)
+  if (args.flags.has('watch')) void watchVersions(ctx, state)
 
-  const exited = (c: ChildProcess) =>
-    new Promise<number>(resolve =>
-      c.on('exit', (code, signal) =>
-        resolve(code ?? (signal ? 128 + (signalNumber(signal) ?? 1) : 1)),
-      ),
-    )
-
-  let stop = false
-  if (args.flags.has('watch')) void watch()
-
-  async function watch() {
-    const interval =
-      parseInterval(args.values.get('interval') ?? '') ?? chosen.manifest.live?.interval ?? 60_000
-    const maxDelay = parseInterval(args.values.get('restart-delay') ?? '') ?? 30_000
-    let versions = versionsOf(await describe(chosen))
-    while (!stop) {
-      await deps.sleep(interval)
-      if (stop) return
-      let next: Map<string, string>
-      try {
-        next = versionsOf(await describe(chosen))
-      } catch {
-        continue
-      }
-      const changed = [...next].filter(([k, v]) => versions.get(k) !== v).map(([k]) => k)
-      if (changed.length === 0) continue
-      versions = next
-      const fresh = await resolveEnvironment(
-        chosen.manifest,
-        chosen.environment,
-        deps.providers,
-        chosen.context,
-      )
-      if (!fresh.ok) {
-        say(
-          `Till: ${changed.join(', ')} changed, but ${summary(fresh)} The command keeps the old values.`,
-        )
-        continue
-      }
-      result = fresh
-      const onChange = args.values.get('on-change')
-      if (onChange) {
-        say(`Till: ${changed.join(', ')} changed. Run ${onChange}.`)
-        const hook = deps.spawn(onChange, [], {
-          env: childEnv(result),
-          stdio: 'inherit',
-          shell: true,
-        })
-        await exited(hook)
-        continue
-      }
-      const delay = Math.round(deps.random() * maxDelay)
-      say(`Till: ${changed.join(', ')} changed. Restart ${command[0]} in ${seconds(delay)}.`)
-      await deps.sleep(delay)
-      if (stop) return
-      restarting = true
-      const old = child
-      const done = exited(old)
-      old.kill('SIGTERM')
-      await done
-      child = start(result)
-      restarting = false
-      void follow(child)
-    }
-  }
-
-  async function describe(c: Chosen) {
-    return resolveEnvironment(c.manifest, c.environment, deps.providers, c.context, {
-      describeOnly: true,
-    })
-  }
-
-  let finish: (code: number) => void
-  const finished = new Promise<number>(resolve => (finish = resolve))
-  async function follow(c: ChildProcess) {
-    const code = await exited(c)
-    if (restarting || c !== child) return
-    stop = true
-    finish(code)
-  }
-  void follow(child)
-
+  const finished = new Promise<number>(resolve => (state.finish = resolve))
+  void follow(state, state.child)
   const code = await finished
   for (const [signal, handler] of handlers) process.off(signal, handler)
   return code

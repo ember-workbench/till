@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 
 import { awsSecretsManager, awsSsm } from '@till-ts/aws'
 import { azureKeyVault } from '@till-ts/azure'
-import type { ProviderContext } from '@till-ts/core'
+import type { ParsedValue, ProviderContext } from '@till-ts/core'
 import type { EnvironmentModel, ManifestModel, Providers } from '@till-ts/core/manifest'
 import {
   chooseEnvironment,
@@ -183,6 +183,26 @@ export function chooseEnv(deps: Deps, loaded: Loaded, option: string | undefined
   }
 }
 
+/** A manifest of one secret key, TOKEN, that has the reference in the environment. */
+function tokenManifest(environment: EnvironmentModel, reference: ParsedValue): ManifestModel {
+  const single = {
+    version: 1 as const,
+    environments: [environment],
+    keys: [
+      {
+        name: 'TOKEN',
+        kind: 'secret' as const,
+        type: 'string' as const,
+        optional: false,
+        values_by_env: { [environment.name]: reference },
+      },
+    ],
+    targets: [],
+    gen: {},
+  }
+  return single as ManifestModel
+}
+
 /** The text of a token in a target or in `live`: a reference, or `env:NAME`. */
 export async function readToken(
   deps: Deps,
@@ -196,28 +216,12 @@ export async function readToken(
     if (!value) throw new UsageError(`${what}: the env var ${name} is not set`, 1)
     return value
   }
-  const single = {
-    version: 1 as const,
-    environments: [chosen.environment],
-    keys: [
-      {
-        name: 'TOKEN',
-        kind: 'secret' as const,
-        type: 'string' as const,
-        optional: false,
-        values_by_env: {} as Record<string, never>,
-      },
-    ],
-    targets: [],
-    gen: {},
-  }
   const { parseValue } = await import('@till-ts/core')
   const parsed = parseValue(token)
   if (parsed.type !== 'reference')
     throw new UsageError(`${what}: the token must be a reference or env:NAME`, 1)
-  ;(single.keys[0]!.values_by_env as Record<string, unknown>)[chosen.environment.name] = parsed
   const result = await resolveEnvironment(
-    single as ManifestModel,
+    tokenManifest(chosen.environment, parsed),
     chosen.environment,
     deps.providers,
     chosen.context,

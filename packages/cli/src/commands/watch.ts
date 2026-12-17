@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 
 import { createPublisher, createWatcher } from '@till-ts/dovetail'
 
-import type { Deps } from '../context.js'
+import type { Chosen, Deps } from '../context.js'
 import {
   UsageError,
   chooseEnv,
@@ -16,6 +16,88 @@ import {
   style,
 } from '../context.js'
 import { syncTarget } from './sync.js'
+
+type Reply = { status: 200; json: string } | { status: 204 }
+
+interface GridEvent {
+  eventType?: string
+  data?: { validationCode?: string }
+}
+
+/** The answer to the body of a store event. Event Grid sends a validation event first. */
+export function eventReply(body: string): Reply {
+  try {
+    const events = JSON.parse(body || '[]') as GridEvent[]
+    const validation =
+      Array.isArray(events) &&
+      events.find(e => e.eventType === 'Microsoft.EventGrid.SubscriptionValidationEvent')
+    if (validation)
+      return {
+        status: 200,
+        json: JSON.stringify({ validationResponse: validation.data?.validationCode }),
+      }
+  } catch {
+    // Not JSON: an event all the same.
+  }
+  return { status: 204 }
+}
+
+/** Listens for store events. Each event that is not a validation calls `wake`. */
+function listenForEvents(port: string, wake: () => void): void {
+  const server = createServer((request, response) => {
+    let body = ''
+    request.on('data', chunk => (body += chunk))
+    request.on('end', () => {
+      const reply = eventReply(body)
+      if (reply.status === 200) {
+        response.writeHead(200, { 'Content-Type': 'application/json' }).end(reply.json)
+        return
+      }
+      response.writeHead(204).end()
+      wake()
+    })
+  })
+  server.listen(Number(port))
+}
+
+/** The watcher, with the publisher of the live section (none for `--dry-run`). */
+async function makeWatcher(deps: Deps, chosen: Chosen, dryRun: boolean) {
+  const say = (line: string) => deps.stdout.write(`${line}\n`)
+  const live = chosen.manifest.live
+  const s = style(deps.stdout, deps.env)
+  const token = live?.token ? await readToken(deps, chosen, live.token, 'live.token') : undefined
+  const publisher = live && !dryRun ? createPublisher(live, token, deps.fetch) : undefined
+  return createWatcher({
+    manifest: chosen.manifest,
+    environment: chosen.environment,
+    providers: deps.providers,
+    context: chosen.context,
+    ...(publisher ? { publisher } : {}),
+    async onChange(changes) {
+      for (const c of changes) say(`  ${s.ok} ${c.key} (${c.kind}) ${c.from ?? '—'} → ${c.to}`)
+      for (const target of live?.syncOnChange ?? [])
+        await syncTarget(deps, chosen, target, { plan: false, prune: false })
+    },
+  })
+}
+
+function banner(chosen: Chosen): string {
+  const { live } = chosen.manifest
+  const publish = live ? `${live.publish} ${live.url}` : 'dry run'
+  return `till watch · ${chosen.environment.name} · ${publish} · versions only, no secret value is read`
+}
+
+/** A poll that prints the error of a failed poll, and does not stop the watcher. */
+function pollWith(deps: Deps, watcher: ReturnType<typeof createWatcher>) {
+  const s = style(deps.stdout, deps.env)
+  return async () => {
+    try {
+      await watcher.poll()
+    } catch (error) {
+      deps.stderr.write(`  ${s.bad} ${(error as Error).name}: ${(error as Error).message}\n`)
+    }
+  }
+}
 
 export async function watch(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
@@ -36,32 +118,10 @@ export async function watch(argv: string[], deps: Deps): Promise<number> {
     )
   const s = style(deps.stdout, deps.env)
   const say = (line: string) => deps.stdout.write(`${line}\n`)
-  const token = live?.token ? await readToken(deps, chosen, live.token, 'live.token') : undefined
-  const publisher =
-    live && !args.flags.has('dry-run') ? createPublisher(live, token, deps.fetch) : undefined
-  const watcher = createWatcher({
-    manifest: chosen.manifest,
-    environment: chosen.environment,
-    providers: deps.providers,
-    context: chosen.context,
-    ...(publisher ? { publisher } : {}),
-    async onChange(changes) {
-      for (const c of changes) say(`  ${s.ok} ${c.key} (${c.kind}) ${c.from ?? '—'} → ${c.to}`)
-      for (const target of live?.syncOnChange ?? [])
-        await syncTarget(deps, chosen, target, { plan: false, prune: false })
-    },
-  })
+  const watcher = await makeWatcher(deps, chosen, args.flags.has('dry-run'))
 
-  say(
-    `till watch · ${chosen.environment.name} · ${live ? `${live.publish} ${live.url}` : 'dry run'} · versions only, no secret value is read`,
-  )
-  const poll = async () => {
-    try {
-      await watcher.poll()
-    } catch (error) {
-      deps.stderr.write(`  ${s.bad} ${(error as Error).name}: ${(error as Error).message}\n`)
-    }
-  }
+  say(banner(chosen))
+  const poll = pollWith(deps, watcher)
   await poll()
   say(`  ${s.ok} ${watcher.versions().size} versions read. Public config sent.`)
   if (args.flags.has('once')) return 0
@@ -69,33 +129,7 @@ export async function watch(argv: string[], deps: Deps): Promise<number> {
   let wake: (() => void) | undefined
   const port = args.values.get('listen')
   if (port) {
-    const server = createServer((request, response) => {
-      let body = ''
-      request.on('data', chunk => (body += chunk))
-      request.on('end', () => {
-        // Event Grid sends a validation event first: answer with its code.
-        try {
-          const events = JSON.parse(body || '[]') as {
-            eventType?: string
-            data?: { validationCode?: string }
-          }[]
-          const validation =
-            Array.isArray(events) &&
-            events.find(e => e.eventType === 'Microsoft.EventGrid.SubscriptionValidationEvent')
-          if (validation) {
-            response
-              .writeHead(200, { 'Content-Type': 'application/json' })
-              .end(JSON.stringify({ validationResponse: validation.data?.validationCode }))
-            return
-          }
-        } catch {
-          // Not JSON: an event all the same.
-        }
-        response.writeHead(204).end()
-        wake?.()
-      })
-    })
-    server.listen(Number(port))
+    listenForEvents(port, () => wake?.())
     say(`  listen on :${port} for store events`)
   }
   const interval = parseInterval(args.values.get('interval') ?? '') ?? live?.interval ?? 60_000

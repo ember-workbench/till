@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Provider, Reference } from '@till-ts/core'
 import { storeError } from '@till-ts/core'
 
+import { eventReply } from '../src/commands/watch.js'
 import type { Deps } from '../src/index.js'
 import { HELP, main, markerName, parseDotenv, planSync, redactor } from '../src/index.js'
 
@@ -511,5 +512,889 @@ describe('the redactor', () => {
   it('leaves short values alone', () => {
     const mask = redactor([{ key: 'K', value: 'abc' }])
     expect(mask.push('abc\n')).toBe('abc\n')
+  })
+})
+
+const writeManifest = (text: string) => writeFileSync(join(dir, 'till.yml'), text)
+
+describe('till status, in more detail', () => {
+  it('marks a generated file that is not current, then a current one', async () => {
+    const before = world()
+    expect(await main(['status'], before.deps)).toBe(0)
+    expect(before.out.text).toContain('not current: run `till gen`')
+    expect(await main(['gen'], world().deps)).toBe(0)
+    const after = world()
+    expect(await main(['status'], after.deps)).toBe(0)
+    expect(after.out.text).not.toContain('not current')
+    expect(after.out.text).toContain('Generated code')
+  })
+
+  it('shows the live settings', async () => {
+    writeManifest(
+      `${MANIFEST}live:\n  publish: dovetail-server\n  url: wss://live.example/dovetail\n  interval: 30s\n  events: aws-eventbridge\n`,
+    )
+    const w = world()
+    expect(await main(['status'], w.deps)).toBe(0)
+    expect(w.out.text).toContain(
+      'Live: dovetail-server · wss://live.example/dovetail · every 30 s · events: aws-eventbridge',
+    )
+  })
+
+  it('shows the versions of an environment with --versions, and no value', async () => {
+    const w = world()
+    expect(await main(['status', '--versions', '-e', 'production'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('Versions in production (no value is read)')
+    expect(w.out.text).toMatch(/DATABASE_URL +v1/)
+    expect(w.aws.calls.resolve).toBe(0)
+    noValueIn(w.all())
+  })
+})
+
+describe('till get, in more detail', () => {
+  it('needs a key', async () => {
+    const w = world()
+    expect(await main(['get'], w.deps)).toBe(2)
+    expect(w.err.text).toContain('till get needs a key')
+  })
+
+  it('fails for a key that the manifest does not have', async () => {
+    const w = world()
+    expect(await main(['get', 'NOPE'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('NOPE is not a key of the manifest')
+  })
+
+  it('shows the default of a key that is not secret', async () => {
+    const w = world()
+    expect(await main(['get', 'CHECKOUT_MODE', '-e', 'development'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('CHECKOUT_MODE · public · enum · development')
+    expect(w.out.text).toMatch(/source +default {2}embedded/)
+    expect(w.out.text).toContain('hidden: use --reveal to print it')
+  })
+
+  it('shows the key of a secret as hidden in a production environment', async () => {
+    const w = world()
+    expect(await main(['get', 'DATABASE_URL', '-e', 'production'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/value +hidden\n/)
+    expect(w.out.text).toMatch(/source +aws-sm {2}/)
+  })
+
+  it('prints a value that is not secret with --reveal, in production', async () => {
+    const w = world()
+    expect(await main(['get', 'CHECKOUT_MODE', '-e', 'production', '--reveal'], w.deps)).toBe(0)
+    expect(w.out.text).toBe('hosted\n')
+  })
+
+  it('fails with --reveal when the store has no value', async () => {
+    const w = world()
+    delete SECRETS['aws-sm://acme/app#mode']
+    try {
+      expect(await main(['get', 'CHECKOUT_MODE', '-e', 'production', '--reveal'], w.deps)).toBe(1)
+      expect(w.out.text).toBe('')
+      expect(w.err.text).toContain('CHECKOUT_MODE: ')
+    } finally {
+      SECRETS['aws-sm://acme/app#mode'] = 'hosted'
+    }
+  })
+
+  it('fails when the store gives an error, and shows the message as the version', async () => {
+    const w = world()
+    w.aws.provider.describe = async (refs: Reference[]) =>
+      new Map(
+        refs.map(r => [
+          r.raw,
+          { ok: false as const, error: storeError('access_denied', 'no access') },
+        ]),
+      )
+    expect(await main(['get', 'DATABASE_URL', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.out.text).toMatch(/version +no access/)
+  })
+})
+
+describe('till doctor', () => {
+  const generated = async () => {
+    expect(await main(['gen'], world().deps)).toBe(0)
+  }
+
+  it('passes when the manifest is valid and each file is current', async () => {
+    await generated()
+    const w = world()
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('· doctor')
+    expect(w.out.text).toContain('Node ')
+    expect(w.out.text).toContain('till.yml: valid, 4 keys')
+    expect(w.out.text).toContain('environment production')
+    expect(w.out.text).toContain('src/till.gen.ts is current')
+  })
+
+  it('fails when a generated file is not current', async () => {
+    const w = world()
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('src/till.gen.ts is not current')
+    expect(w.out.text).toContain('Run `till gen`')
+  })
+
+  it('stops when there is no manifest', async () => {
+    const w = world()
+    w.deps.cwd = mkdtempSync(join(tmpdir(), 'till-empty-'))
+    expect(await main(['doctor'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('till.yml')
+    expect(w.out.text).toContain('Run `till init`')
+  })
+
+  it('stops when the manifest is not valid', async () => {
+    writeManifest('version: 2\n')
+    const w = world()
+    expect(await main(['doctor'], w.deps)).toBe(1)
+    expect(w.out.text).toContain(': not valid')
+  })
+
+  it('stops when the environment is not known', async () => {
+    const w = world()
+    expect(await main(['doctor', '-e', 'nowhere'], w.deps)).toBe(1)
+    expect(w.out.text).toMatch(/✗ environment/)
+  })
+
+  it('fails when a store has no provider', async () => {
+    await generated()
+    const w = world()
+    w.deps.providers = {}
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('no provider for aws-sm://')
+  })
+
+  it('prints the checks of a provider, and the hint of a check that fails', async () => {
+    await generated()
+    const w = world()
+    w.aws.provider.doctor = async () => [
+      { ok: true, label: 'aws cli is there' },
+      { ok: false, label: 'aws credentials', hint: 'Run aws sso login' },
+    ]
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('aws cli is there')
+    expect(w.out.text).toContain('aws credentials')
+    expect(w.out.text).toContain('Run aws sso login')
+  })
+
+  it('runs the check of the AWS stores one time', async () => {
+    await generated()
+    writeManifest(
+      MANIFEST.replace(
+        'production: aws-sm://acme/app#stripe',
+        'production: aws-ssm:///acme/stripe',
+      ),
+    )
+    await generated()
+    const w = world()
+    let calls = 0
+    const doctor = async () => {
+      calls++
+      return [{ ok: true, label: 'aws credentials' }]
+    }
+    w.aws.provider.doctor = doctor
+    const ssm = store('aws-ssm').provider
+    ssm.doctor = doctor
+    w.deps.providers = { ...w.deps.providers, 'aws-ssm': ssm }
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(0)
+    expect(calls).toBe(1)
+  })
+})
+
+describe('till init, in more detail', () => {
+  const fresh = () => {
+    const folder = mkdtempSync(join(tmpdir(), 'till-init-'))
+    const w = world()
+    w.deps.cwd = folder
+    return { folder, w }
+  }
+
+  it('writes an example manifest with no .env', async () => {
+    const { folder, w } = fresh()
+    expect(await main(['init'], w.deps)).toBe(0)
+    const text = readFileSync(join(folder, 'till.yml'), 'utf8')
+    expect(text).toContain('  DATABASE_URL:\n    kind: secret\n    type: url\n')
+    expect(text).toContain('    development: postgres://localhost/')
+    expect(text).toContain('  WEB_CONCURRENCY:\n    kind: server\n    type: int\n    default: 2\n')
+    expect(text).toContain('gen:\n  ts: till.gen.ts\n')
+    expect(w.out.text).toBe(
+      'Wrote till.yml.\nNext: change the references to your stores, then run `till check`.\n',
+    )
+  })
+
+  it('does not write over a manifest without --force', async () => {
+    const { folder, w } = fresh()
+    writeFileSync(join(folder, 'till.yml'), 'old')
+    expect(await main(['init'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('till.yml is there already. Use --force to write over it.')
+    expect(readFileSync(join(folder, 'till.yml'), 'utf8')).toBe('old')
+    expect(await main(['init', '--force'], w.deps)).toBe(0)
+    expect(readFileSync(join(folder, 'till.yml'), 'utf8')).toContain('version: 1')
+  })
+
+  it('fails when the --from file is not there', async () => {
+    const { w } = fresh()
+    expect(await main(['init', '--from', 'missing.env'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('missing.env is not found')
+  })
+
+  it('writes an empty key list for an empty .env, and says how many keys', async () => {
+    const { folder, w } = fresh()
+    writeFileSync(join(folder, '.env'), '# nothing\n')
+    expect(await main(['init', '--from', '.env'], w.deps)).toBe(0)
+    expect(readFileSync(join(folder, 'till.yml'), 'utf8')).toContain('keys:\n  {}\ngen:')
+    expect(w.out.text).toBe(
+      'Wrote till.yml from .env: 0 keys.\nNext: change the references to your stores, then run `till check`.\n',
+    )
+  })
+
+  it('gives a default to a key that is not secret, and counts the secrets', async () => {
+    const { folder, w } = fresh()
+    writeFileSync(join(folder, '.env'), 'PORT=3000\nMODE=on\nSTRIPE_SECRET=abc\n')
+    expect(await main(['init', '--from', '.env', '--vault', 'Dev'], w.deps)).toBe(0)
+    const text = readFileSync(join(folder, 'till.yml'), 'utf8')
+    expect(text).toContain('  PORT:\n    kind: server\n    type: int\n    default: 3000\n')
+    expect(text).toContain('    default: "on"\n')
+    expect(text).toContain('    development: op://Dev/')
+    expect(text).toContain('/stripe_secret\n')
+    expect(text).toContain('    production: aws-sm://')
+    expect(w.out.text).toContain('Wrote till.yml from .env: 3 keys.')
+    expect(w.out.text).toContain(
+      '1 secret now has a reference, not the value from .env. Put each value in the store, then run `till check`.\nThen delete .env: till.yml replaces it.\n',
+    )
+    expect(w.out.text).not.toContain('abc')
+  })
+})
+
+describe('till check, in more detail', () => {
+  it('checks each environment with --all, and prints one JSON list', async () => {
+    const w = world()
+    expect(await main(['check', '--all', '--json'], w.deps)).toBe(0)
+    const reports = JSON.parse(w.out.text) as { environment: string; ok: boolean }[]
+    expect(reports.map(r => r.environment)).toEqual(['development', 'production'])
+    noValueIn(w.out.text)
+  })
+
+  it('gives the problem and the version of each key in the JSON', async () => {
+    const w = world()
+    delete SECRETS['aws-sm://acme/app#stripe']
+    try {
+      expect(await main(['check', '-e', 'production', '--json'], w.deps)).toBe(1)
+      const report = JSON.parse(w.out.text) as {
+        ok: boolean
+        keys: { key: string; status: string; version?: string; problem?: string; source: string }[]
+      }
+      expect(report.ok).toBe(false)
+      const stripe = report.keys.find(k => k.key === 'STRIPE_SECRET_KEY')!
+      expect(stripe.status).toBe('error')
+      expect(stripe.problem).toContain('is not in the store')
+      expect(stripe.version).toBeUndefined()
+      const database = report.keys.find(k => k.key === 'DATABASE_URL')!
+      expect(database).toMatchObject({ source: 'aws-sm', status: 'ok', version: 'v1' })
+      expect(database.problem).toBeUndefined()
+    } finally {
+      SECRETS['aws-sm://acme/app#stripe'] = 'sk_live_51HxQabcdefghijklmnop'
+    }
+  })
+
+  it('prints one line for each key with --verbose', async () => {
+    const w = world()
+    expect(await main(['check', '-e', 'production', '-v'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/✓ +DATABASE_URL +secret +aws-sm/)
+    expect(w.out.text).toContain('4 of 4 keys pass. 0 problems. No value was printed.')
+    noValueIn(w.out.text)
+  })
+
+  it('prints the short line, and the mode of --refs-only', async () => {
+    const w = world()
+    expect(await main(['check', '-e', 'production', '--refs-only'], w.deps)).toBe(0)
+    expect(w.out.text).toContain(' · references only\n')
+    expect(w.out.text).toMatch(/✓ 4 of 4 keys pass · 1 store · 0\.0 s\n/)
+  })
+})
+
+describe('till sync, in more detail', () => {
+  const heroku = 'https://api.heroku.com/apps/acme-prod/config-vars'
+  const record = (keys: Record<string, string>) => JSON.stringify({ v: 1, env: 'production', keys })
+  const current = {
+    DATABASE_URL: 'v1',
+    STRIPE_SECRET_KEY: 'v1',
+    WEB_CONCURRENCY: 'v1',
+    CHECKOUT_MODE: 'v1',
+  }
+
+  it('needs a target, and names the targets of the manifest', async () => {
+    const w = world()
+    expect(await main(['sync'], w.deps)).toBe(2)
+    expect(w.err.text).toContain('till sync needs a target: heroku, fly')
+  })
+
+  it('fails for a target that the manifest does not have', async () => {
+    const w = world()
+    expect(await main(['sync', 'nope'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('nope is not a target of the manifest')
+  })
+
+  it('fails for an environment that the target does not map', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk' })
+    expect(await main(['sync', 'heroku', '-e', 'development'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('heroku has no mapping for development')
+  })
+
+  it('syncs each mapped environment when there is no --env', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk' }, { [`GET ${heroku}`]: {} })
+    expect(await main(['sync', 'heroku', '--plan'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('till sync heroku · production → acme-prod · plan only')
+  })
+
+  it('shows a key whose version changed, and counts the keys', async () => {
+    const vars = { ...current, TILL_SYNC: record({ ...current, DATABASE_URL: 'v0' }) }
+    const w = world({ HEROKU_API_KEY: 'hk' }, { [`GET ${heroku}`]: vars })
+    expect(await main(['sync', 'heroku', '-e', 'production', '--plan'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/~ {2}DATABASE_URL +secret {2}version changed/)
+    expect(w.out.text).toMatch(/= {2}STRIPE_SECRET_KEY +secret\n/)
+    expect(w.out.text).toContain('1 to write, 3 the same. Plan only: nothing was written.')
+  })
+
+  it('removes a key that sync wrote and the manifest dropped, with --prune', async () => {
+    const vars = { ...current, OLD: 'x', TILL_SYNC: record({ ...current, OLD: 'v1' }) }
+    let patched: Record<string, string | null> = {}
+    const routes = {
+      [`GET ${heroku}`]: vars,
+      [`PATCH ${heroku}`]: (body: Record<string, string | null>) => {
+        patched = body
+        return {}
+      },
+    }
+    const w = world({ HEROKU_API_KEY: 'hk' }, routes)
+    expect(await main(['sync', 'heroku', '-e', 'production', '--prune'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/- {2}OLD +not in the manifest/)
+    expect(patched.OLD).toBeNull()
+    expect(w.out.text).toContain(
+      'wrote 0 keys and the TILL_SYNC record, removed 1. No value was printed.',
+    )
+    expect(w.out.text).toContain('Heroku restarts the dynos of the app with the new values.')
+  })
+
+  it('warns that --prune removes nothing on a target with no record', async () => {
+    const routes = {
+      'POST https://api.fly.io/graphql': () => ({ data: { app: { secrets: [] } } }),
+    }
+    const w = world({ FLY_API_TOKEN: 'fly' }, routes)
+    expect(await main(['sync', 'fly', '-e', 'production', '--plan', '--prune'], w.deps)).toBe(0)
+    expect(w.out.text).toContain(
+      '! this target cannot give back the record of the last sync, so --prune removes nothing',
+    )
+  })
+})
+
+describe('till watch', () => {
+  const live = (extra = '') =>
+    `${MANIFEST}live:\n  publish: dovetail-server\n  url: https://live.example/dovetail\n  token: env:LIVE_TOKEN\n${extra}`
+  const HEADER = 'versions only, no secret value is read\n'
+
+  it('needs a live section, or --dry-run', async () => {
+    const w = world()
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('till.yml has no live section')
+  })
+
+  it('reads the versions once with --dry-run, and sends nothing', async () => {
+    const w = world()
+    expect(await main(['watch', '-e', 'production', '--once', '--dry-run'], w.deps)).toBe(0)
+    expect(w.out.text).toBe(
+      `till watch · production · dry run · ${HEADER}  ✓ 4 versions read. Public config sent.\n`,
+    )
+    expect(w.fetched).toHaveLength(0)
+  })
+
+  it('reads the versions once and sends the public config', async () => {
+    writeManifest(live())
+    const w = world({ LIVE_TOKEN: 'tok' })
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(0)
+    expect(w.out.text).toContain(
+      `till watch · production · dovetail-server https://live.example/dovetail · ${HEADER}`,
+    )
+    expect(w.fetched.map(f => `${f.method} ${f.url}`)).toEqual([
+      'POST https://live.example/dovetail/till/publish',
+    ])
+    noValueIn(JSON.stringify(w.fetched))
+  })
+
+  it('needs the token env var of the live section', async () => {
+    writeManifest(live())
+    const w = world()
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('live.token: the env var LIVE_TOKEN is not set')
+  })
+
+  it('prints a change, and syncs the targets of sync_on_change, at each interval', async () => {
+    writeManifest(live('  sync_on_change: [heroku]\n'))
+    const heroku = 'https://api.heroku.com/apps/acme-prod/config-vars'
+    const w = world(
+      { LIVE_TOKEN: 'tok', HEROKU_API_KEY: 'hk' },
+      { [`GET ${heroku}`]: {}, [`PATCH ${heroku}`]: {} },
+    )
+    let sleeps = 0
+    w.deps.sleep = async () => {
+      sleeps++
+      if (sleeps === 1) w.aws.versions['aws-sm://acme/app#database'] = 'v2'
+      else throw new Error('stop')
+    }
+    expect(await main(['watch', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('till watch: Error: stop')
+    expect(w.out.text).toContain('✓ DATABASE_URL (secret) v1 → v2')
+    expect(w.out.text).toContain('till sync heroku · production → acme-prod')
+    expect(w.fetched.some(f => f.method === 'PATCH')).toBe(true)
+    noValueIn(w.all())
+  })
+
+  it('prints the error of a poll, and goes on', async () => {
+    writeManifest(live())
+    const w = world({ LIVE_TOKEN: 'tok' })
+    w.deps.fetch = (async () => new Response('', { status: 500 })) as typeof fetch
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(0)
+    expect(w.err.text).toMatch(/✗ \w+Error: .*500/)
+    expect(w.out.text).toContain('versions read')
+  })
+})
+
+describe('the answer to a store event', () => {
+  it('answers a validation event of Event Grid with its code', () => {
+    const body = JSON.stringify([
+      {
+        eventType: 'Microsoft.EventGrid.SubscriptionValidationEvent',
+        data: { validationCode: 'abc123' },
+      },
+    ])
+    expect(eventReply(body)).toEqual({
+      status: 200,
+      json: JSON.stringify({ validationResponse: 'abc123' }),
+    })
+  })
+
+  it('answers 204 for another event, for an empty body and for text that is not JSON', () => {
+    expect(eventReply(JSON.stringify([{ eventType: 'Other' }]))).toEqual({ status: 204 })
+    expect(eventReply('')).toEqual({ status: 204 })
+    expect(eventReply('not json')).toEqual({ status: 204 })
+    expect(eventReply('{}')).toEqual({ status: 204 })
+  })
+})
+
+describe('till, the exit and the errors', () => {
+  it('prints the version with -V and with version', async () => {
+    for (const flag of ['-V', 'version']) {
+      const w = world()
+      expect(await main([flag], w.deps)).toBe(0)
+      expect(w.out.text).toMatch(/^\d+\.\d+\.\d+\S*\n$/)
+    }
+  })
+
+  it('prints the help and exits with 2 when there is no command', async () => {
+    const w = world()
+    expect(await main([], w.deps)).toBe(2)
+    expect(w.out.text).toBe(HELP)
+  })
+
+  it('prints the help with --help and -h', async () => {
+    for (const flag of ['--help', '-h']) {
+      const w = world()
+      expect(await main([flag], w.deps)).toBe(0)
+      expect(w.out.text).toBe(HELP)
+    }
+  })
+
+  it('prints the name and the message of an error that is not a usage error', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk' })
+    w.deps.fetch = (async () => new Response('', { status: 500 })) as typeof fetch
+    expect(await main(['sync', 'heroku', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.err.text).toBe(
+      'till sync: TargetError: Heroku: read config vars: the API answered 500\n',
+    )
+  })
+})
+
+describe('till run, in more detail', () => {
+  it('prints nothing of its own with --quiet', async () => {
+    const w = world()
+    expect(await main(['run', '-e', 'production', '--quiet', '--', 'node'], w.deps)).toBe(0)
+    expect(w.err.text).toBe('')
+    expect(w.spawned).toHaveLength(1)
+  })
+
+  it('masks the secrets when CI is true, unless --no-redact', async () => {
+    const ci = world({ CI: 'true' })
+    expect(await main(['run', '-e', 'production', '--', 'node'], ci.deps)).toBe(0)
+    await new Promise(r => setTimeout(r, 10))
+    expect(ci.out.text).toContain('[till:DATABASE_URL]')
+    const open = world({ CI: 'true' })
+    expect(await main(['run', '-e', 'production', '--no-redact', '--', 'node'], open.deps)).toBe(0)
+    await new Promise(r => setTimeout(r, 10))
+    expect(open.out.text).toBe('')
+    expect(open.err.text).not.toContain('postgres://')
+  })
+
+  it('names each source with its count, literal and default first', async () => {
+    writeManifest(`version: 1
+environments:
+  development:
+    local: true
+keys:
+  A_LITERAL:
+    kind: server
+    development: literal:one
+  A_DEFAULT:
+    kind: server
+    default: two
+  OP_KEY:
+    kind: secret
+    development: op://Dev/App/key
+  VAULT_KEY:
+    kind: secret
+    development: vault://secret/app#key
+  GCP_KEY:
+    kind: secret
+    development: gcp-sm://proj/key
+  AZURE_KEY:
+    kind: secret
+    development: azure-kv://myvault/key
+  AWS_KEY:
+    kind: secret
+    development: aws-sm://acme/app#web
+`)
+    const w = world()
+    const any = (scheme: Provider['scheme']): Provider => ({
+      scheme,
+      name: scheme,
+      async resolve(refs: Reference[]) {
+        return new Map(
+          refs.map(r => [r.raw, { ok: true as const, value: 'a-value', version: 'v1' }]),
+        )
+      },
+      async describe(refs: Reference[]) {
+        return new Map(refs.map(r => [r.raw, { ok: true as const, version: 'v1' }]))
+      },
+    })
+    w.deps.providers = {
+      ...w.deps.providers,
+      op: any('op'),
+      'aws-sm': any('aws-sm'),
+      vault: any('vault'),
+      'gcp-sm': any('gcp-sm'),
+      'azure-kv': any('azure-kv'),
+    }
+    expect(await main(['run', '-e', 'development', '--', 'node'], w.deps)).toBe(0)
+    const lines = w.err.text.split('\n')
+    const start = lines.findIndex(l => l.includes('literal'))
+    expect(lines.slice(start, start + 7).map(l => l.replace(/^ +✓ +/, ''))).toEqual([
+      'literal                    1 key',
+      'default                    1 key',
+      '1Password · Dev            1 key',
+      'Vault · secret             1 key',
+      'GCP Secret Manager · proj  1 key',
+      'Azure Key Vault · myvault  1 key',
+      'AWS Secrets Manager        1 key',
+    ])
+  })
+})
+
+describe('till run --watch', () => {
+  type Child = EventEmitter & {
+    stdout: PassThrough
+    stderr: PassThrough
+    kill: (signal?: string) => void
+  }
+
+  /** Children that stay alive until they are killed. A hook (shell: true) ends at once. */
+  function livingChildren(w: ReturnType<typeof world>) {
+    const children: Child[] = []
+    w.deps.spawn = ((_command: string, _args: string[], options: { shell?: boolean | string }) => {
+      const child = new EventEmitter() as Child
+      child.stdout = new PassThrough()
+      child.stderr = new PassThrough()
+      child.kill = signal => void queueMicrotask(() => child.emit('exit', null, signal ?? null))
+      children.push(child)
+      w.spawned.push({ command: _command, args: _args, env: {} })
+      if (options.shell === true) setTimeout(() => child.emit('exit', 0, null), 1)
+      return child
+    }) as unknown as Deps['spawn']
+    return children
+  }
+
+  /** A sleep that does `step` for the nth call, and gives a macrotask to the children. */
+  function sleeps(w: ReturnType<typeof world>, step: (n: number, ms: number) => void) {
+    const times: number[] = []
+    w.deps.sleep = async ms => {
+      times.push(ms)
+      await new Promise(resolve => setTimeout(resolve, 1))
+      step(times.length, ms)
+    }
+    return times
+  }
+
+  const changeDatabase = (w: ReturnType<typeof world>) => {
+    w.aws.versions['aws-sm://acme/app#database'] = 'v2'
+  }
+
+  it('restarts the command after a random delay when a version changes', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const times = sleeps(w, n => {
+      if (n === 1) changeDatabase(w)
+      if (n === 3) children[1]!.emit('exit', 0, null)
+    })
+    expect(await main(['run', '-e', 'production', '--watch', '--', 'node', 'app.js'], w.deps)).toBe(
+      0,
+    )
+    expect(times).toEqual([60_000, 15_000, 60_000])
+    expect(w.spawned.map(s => s.command)).toEqual(['node', 'node'])
+    expect(w.err.text).toContain('Till: DATABASE_URL changed. Restart node in 15.0 s.')
+  })
+
+  it('uses --interval and --restart-delay', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const times = sleeps(w, n => {
+      if (n === 1) changeDatabase(w)
+      if (n === 3) children[1]!.emit('exit', 0, null)
+    })
+    const argv = ['run', '-e', 'production', '--watch', '--interval', '5s', '--restart-delay', '2s']
+    expect(await main([...argv, '--', 'node'], w.deps)).toBe(0)
+    expect(times).toEqual([5000, 1000, 5000])
+  })
+
+  it('runs the --on-change command and keeps the process', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    sleeps(w, n => {
+      if (n === 1) changeDatabase(w)
+      if (n === 2) children[0]!.emit('exit', 0, null)
+    })
+    const argv = ['run', '-e', 'production', '--watch', '--on-change', 'touch reload', '--', 'node']
+    expect(await main(argv, w.deps)).toBe(0)
+    expect(w.spawned.map(s => s.command)).toEqual(['node', 'touch reload'])
+    expect(w.err.text).toContain('Till: DATABASE_URL changed. Run touch reload.')
+  })
+
+  it('keeps the old values when the new values do not pass', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    sleeps(w, n => {
+      if (n === 1) {
+        changeDatabase(w)
+        delete SECRETS['aws-sm://acme/app#stripe']
+      }
+      if (n === 2) children[0]!.emit('exit', 0, null)
+    })
+    try {
+      expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
+    } finally {
+      SECRETS['aws-sm://acme/app#stripe'] = 'sk_live_51HxQabcdefghijklmnop'
+    }
+    expect(w.spawned).toHaveLength(1)
+    expect(w.err.text).toContain(
+      'Till: DATABASE_URL changed, but 3 of 4 keys pass. 1 problem. The command keeps the old values.',
+    )
+  })
+
+  it('does nothing when no version changes', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const times = sleeps(w, n => {
+      if (n === 2) children[0]!.emit('exit', 0, null)
+    })
+    expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
+    expect(times).toEqual([60_000, 60_000])
+    expect(w.spawned).toHaveLength(1)
+  })
+
+  it('ends with the exit code of the command, or 128 plus the signal', async () => {
+    const codes: [number | null, string | null, number][] = [
+      [3, null, 3],
+      [null, 'SIGTERM', 143],
+      [null, 'SIGINT', 130],
+      [null, 'SIGUSR2', 129],
+      [null, null, 1],
+    ]
+    for (const [code, signal, expected] of codes) {
+      const w = world()
+      const children = livingChildren(w)
+      const started = main(['run', '-e', 'production', '--', 'node'], w.deps)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      children[0]!.emit('exit', code, signal)
+      expect(await started).toBe(expected)
+    }
+  })
+})
+
+describe('till gen, in more detail', () => {
+  it('says that a manifest with no gen section needs one', async () => {
+    writeManifest(MANIFEST.slice(0, MANIFEST.indexOf('gen:')))
+    const w = world()
+    expect(await main(['gen'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('till.yml has no gen section. Add one, for example:')
+  })
+
+  it('writes each file once, then says that it is current', async () => {
+    const first = world()
+    expect(await main(['gen'], first.deps)).toBe(0)
+    expect(first.out.text).toContain('wrote src/till.gen.ts')
+    expect(first.out.text).toContain('wrote lib/till.rb')
+    const again = world()
+    expect(await main(['gen'], again.deps)).toBe(0)
+    expect(again.out.text).toContain('src/till.gen.ts is current')
+    expect(again.out.text).not.toContain('wrote')
+    const check = world()
+    expect(await main(['gen', '--check'], check.deps)).toBe(0)
+    expect(check.out.text).toContain('lib/till.rb is current')
+  })
+
+  it('writes nothing with --check, and names each file that is not current', async () => {
+    const w = world()
+    expect(await main(['gen', '--check'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('src/till.gen.ts is not current: run `till gen`')
+    expect(w.out.text).toContain('lib/till.rb is not current: run `till gen`')
+    expect(existsSync(join(dir, 'src/till.gen.ts'))).toBe(false)
+  })
+})
+
+describe('till scan, in more detail', () => {
+  const build = async (text: string) => {
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(join(dir, 'dist'))
+    writeFileSync(join(dir, 'dist', 'app.js'), text)
+  }
+  const stripe = 'sk_live_51HxQabcdefghijklmnop'
+
+  it('needs a directory', async () => {
+    const w = world()
+    expect(await main(['scan'], w.deps)).toBe(2)
+    expect(w.err.text).toContain('till scan needs a directory: till scan dist')
+  })
+
+  it('fails when the path is not a directory', async () => {
+    writeFileSync(join(dir, 'file.txt'), 'x')
+    const w = world()
+    expect(await main(['scan', 'file.txt'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('file.txt is not a directory')
+    expect(await main(['scan', 'nowhere'], w.deps)).toBe(1)
+  })
+
+  it('counts the secret values of a clean build', async () => {
+    await build('const mode = "hosted"')
+    const w = world()
+    expect(await main(['scan', 'dist', '-e', 'production'], w.deps)).toBe(0)
+    expect(w.out.text).toBe('[till] scan of dist: 2 secret values, 0 found\n')
+  })
+
+  it('reads the secret values from the env with --from-env, and not from a store', async () => {
+    await build(`const k = "${stripe}"`)
+    const w = world({ STRIPE_SECRET_KEY: stripe })
+    expect(await main(['scan', 'dist', '--from-env'], w.deps)).toBe(1)
+    expect(w.aws.calls.resolve + w.op.calls.resolve).toBe(0)
+    expect(w.err.text).toContain('[till] scan of dist: 1 secret value found')
+    expect(w.err.text).toContain('✗ STRIPE_SECRET_KEY (secret) in app.js\n')
+    expect(w.err.text).toContain('rotate the key.')
+    noValueIn(w.all())
+  })
+
+  it('reads the secret values from the env under till run', async () => {
+    await build(`const k = "${stripe}"`)
+    const w = world({ TILL_RUN: '1', STRIPE_SECRET_KEY: stripe })
+    expect(await main(['scan', 'dist'], w.deps)).toBe(1)
+    expect(w.aws.calls.resolve + w.op.calls.resolve).toBe(0)
+  })
+
+  it('does not scan a value of the env that is shorter than the minimum', async () => {
+    await build('const k = "abc"')
+    const w = world({ TILL_RUN: '1', WEB_CONCURRENCY: 'abc', DATABASE_URL: 'abc' })
+    expect(await main(['scan', 'dist'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('0 secret values, 0 found')
+  })
+
+  it('names the form of a value that is not plain text', async () => {
+    await build(
+      `const k = "${encodeURIComponent('postgres://app:hunter2-long-password@db.internal:5432/app')}"`,
+    )
+    const w = world()
+    expect(await main(['scan', 'dist', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('✗ DATABASE_URL (secret) in app.js (url-encoded)\n')
+  })
+})
+
+describe('the token of a target', () => {
+  const heroku = 'https://api.heroku.com/apps/acme-prod/config-vars'
+  const withToken = (token: string) =>
+    MANIFEST.replace('token: env:HEROKU_API_KEY', `token: ${token}`)
+
+  it('can be a reference to a store', async () => {
+    writeManifest(withToken('op://Dev/App/stripe'))
+    const w = world({}, { [`GET ${heroku}`]: {} })
+    let auth = ''
+    const inner = w.deps.fetch
+    w.deps.fetch = (async (url: string, init?: RequestInit) => {
+      auth = String((init?.headers as Record<string, string>).Authorization)
+      return inner(url, init)
+    }) as typeof fetch
+    expect(await main(['sync', 'heroku', '-e', 'production', '--plan'], w.deps)).toBe(0)
+    expect(auth).toBe(`Bearer ${SECRETS['op://Dev/App/stripe']}`)
+    noValueIn(w.all())
+  })
+
+  it('fails when the store cannot give the token', async () => {
+    writeManifest(withToken('op://Dev/App/missing'))
+    const w = world()
+    expect(await main(['sync', 'heroku', '-e', 'production', '--plan'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('target heroku: the token cannot be read: ')
+    expect(w.err.text).toContain('op://Dev/App/missing is not in the store')
+  })
+})
+
+describe('a key with no value in an environment', () => {
+  const optional = `version: 1
+environments:
+  development:
+    local: true
+  production: {}
+keys:
+  OPT:
+    kind: server
+    optional: true
+    production: aws-sm://acme/app#web
+`
+
+  it('shows a dot for an optional key that has no value', async () => {
+    writeManifest(optional)
+    const w = world()
+    expect(await main(['status'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/OPT +server +string +· +aws-sm/)
+  })
+
+  it('has no value to reveal', async () => {
+    writeManifest(optional)
+    const w = world()
+    expect(await main(['get', 'OPT', '-e', 'development', '--reveal'], w.deps)).toBe(1)
+    expect(w.err.text).toBe('OPT: no value\n')
+    expect(w.out.text).toBe('')
+  })
+})
+
+describe('the sync plan, in more detail', () => {
+  const desired = [{ key: 'A', kind: 'secret' as const, value: 'a', version: 'v2' }]
+
+  it('names the old markers to remove, when the target has no record', async () => {
+    const state = { names: new Set(['A', 'TILL_SYNC_0000000000000001']), record: null }
+    const plan = await planSync('p', desired, state, { readsRecord: false, prune: false })
+    expect(plan.marker.add).toMatch(/^TILL_SYNC_[0-9A-F]{16}$/)
+    expect(plan.marker.remove).toEqual(['TILL_SYNC_0000000000000001'])
+    expect(plan.change.map(d => d.key)).toEqual(['A'])
+    expect(plan.note).toBeUndefined()
+  })
+
+  it('has nothing to write when the marker of the record is there', async () => {
+    const marker = await markerName({ v: 1, env: 'p', keys: { A: 'v2' } })
+    const state = { names: new Set(['A', marker]), record: null }
+    const plan = await planSync('p', desired, state, { readsRecord: false, prune: true })
+    expect(plan.same.map(d => d.key)).toEqual(['A'])
+    expect(plan.marker).toEqual({ remove: [] })
+    expect(plan.note).toContain('--prune removes nothing')
   })
 })
