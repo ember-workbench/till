@@ -79,61 +79,70 @@ function splitFirst(text: string, sep: string): [string, string | null] {
   return at < 0 ? [text, null] : [text.slice(0, at), text.slice(at + 1)]
 }
 
-function parseParts(scheme: Scheme, rest: string): ReferenceParts | string {
-  switch (scheme) {
-    case 'op': {
-      const parts = rest.split('/')
-      if (parts.length < 3 || parts.length > 4 || parts.some(p => p === ''))
-        return 'an op:// reference has the form op://<vault>/<item>/[<section>/]<field>'
-      const [vault, item, a, b] = parts as [string, string, string, string | undefined]
-      return b === undefined
-        ? { scheme, vault, item, section: null, field: a }
-        : { scheme, vault, item, section: a, field: b }
-    }
-    case 'aws-sm': {
-      const [head, stage] = splitLast(rest, '@')
-      const [secretId, jsonKey] = splitFirst(head, '#')
-      if (secretId === '' || jsonKey === '' || stage === '')
-        return 'an aws-sm:// reference has the form aws-sm://<secret-id>[#<json-key>][@<stage>]'
-      return { scheme, secretId, jsonKey, stage }
-    }
-    case 'aws-ssm': {
-      if (rest === '' || rest === '/')
-        return 'an aws-ssm:// reference has the form aws-ssm:///<parameter-name>'
-      return { scheme, name: rest }
-    }
-    case 'vault': {
-      const [location, key] = splitFirst(rest, '#')
-      const parts = location.split('/')
-      if (!key || parts.length < 2 || parts.some(p => p === ''))
-        return 'a vault:// reference has the form vault://<mount>/<path>#<key>'
-      const [mount, ...path] = parts as [string, ...string[]]
-      return { scheme, mount, path: path.join('/'), key }
-    }
-    case 'gcp-sm': {
-      const [location, version] = splitLast(rest, '@')
-      const parts = location.split('/')
-      if (
-        parts.length !== 2 ||
-        parts.some(p => p === '') ||
-        (version !== null && !GCP_VERSION.test(version))
-      )
-        return 'a gcp-sm:// reference has the form gcp-sm://<project>/<secret>[@<version>]'
-      return { scheme, project: parts[0]!, secret: parts[1]!, version: version ?? 'latest' }
-    }
-    case 'azure-kv': {
-      const [location, version] = splitLast(rest, '@')
-      const parts = location.split('/')
-      if (
-        parts.length !== 2 ||
-        !AZURE_VAULT.test(parts[0]!) ||
-        !AZURE_SECRET.test(parts[1]!) ||
-        version === ''
-      )
-        return 'an azure-kv:// reference has the form azure-kv://<vault-name>/<secret>[@<version>]'
-      return { scheme, vault: parts[0]!, secret: parts[1]!, version }
-    }
-  }
+type PartsResult = ReferenceParts | string
+
+function parseOp(rest: string): PartsResult {
+  const parts = rest.split('/')
+  if (parts.length < 3 || parts.length > 4 || parts.some(p => p === ''))
+    return 'an op:// reference has the form op://<vault>/<item>/[<section>/]<field>'
+  const [vault, item, a, b] = parts as [string, string, string, string | undefined]
+  return b === undefined
+    ? { scheme: 'op', vault, item, section: null, field: a }
+    : { scheme: 'op', vault, item, section: a, field: b }
+}
+
+function parseAwsSm(rest: string): PartsResult {
+  const [head, stage] = splitLast(rest, '@')
+  const [secretId, jsonKey] = splitFirst(head, '#')
+  if (secretId === '' || jsonKey === '' || stage === '')
+    return 'an aws-sm:// reference has the form aws-sm://<secret-id>[#<json-key>][@<stage>]'
+  return { scheme: 'aws-sm', secretId, jsonKey, stage }
+}
+
+function parseAwsSsm(rest: string): PartsResult {
+  if (rest === '' || rest === '/')
+    return 'an aws-ssm:// reference has the form aws-ssm:///<parameter-name>'
+  return { scheme: 'aws-ssm', name: rest }
+}
+
+function parseVault(rest: string): PartsResult {
+  const [location, key] = splitFirst(rest, '#')
+  const parts = location.split('/')
+  if (!key || parts.length < 2 || parts.some(p => p === ''))
+    return 'a vault:// reference has the form vault://<mount>/<path>#<key>'
+  const [mount, ...path] = parts as [string, ...string[]]
+  return { scheme: 'vault', mount, path: path.join('/'), key }
+}
+
+function parseGcpSm(rest: string): PartsResult {
+  const [location, version] = splitLast(rest, '@')
+  const parts = location.split('/')
+  const badVersion = version !== null && !GCP_VERSION.test(version)
+  if (parts.length !== 2 || parts.some(p => p === '') || badVersion)
+    return 'a gcp-sm:// reference has the form gcp-sm://<project>/<secret>[@<version>]'
+  return { scheme: 'gcp-sm', project: parts[0]!, secret: parts[1]!, version: version ?? 'latest' }
+}
+
+function parseAzureKv(rest: string): PartsResult {
+  const [location, version] = splitLast(rest, '@')
+  const parts = location.split('/')
+  const badName = !AZURE_VAULT.test(parts[0]!) || !AZURE_SECRET.test(parts[1]!)
+  if (parts.length !== 2 || badName || version === '')
+    return 'an azure-kv:// reference has the form azure-kv://<vault-name>/<secret>[@<version>]'
+  return { scheme: 'azure-kv', vault: parts[0]!, secret: parts[1]!, version }
+}
+
+const PARSERS: Record<Scheme, (rest: string) => PartsResult> = {
+  op: parseOp,
+  'aws-sm': parseAwsSm,
+  'aws-ssm': parseAwsSsm,
+  vault: parseVault,
+  'gcp-sm': parseGcpSm,
+  'azure-kv': parseAzureKv,
+}
+
+function parseParts(scheme: Scheme, rest: string): PartsResult {
+  return PARSERS[scheme](rest)
 }
 
 /** Whether the text starts with a reference scheme. */

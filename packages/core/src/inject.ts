@@ -1,5 +1,5 @@
 // The browser config of SPEC section 10.
-import type { TypedManifest } from './define.js'
+import type { KeySpec, TypedManifest } from './define.js'
 import type { Json } from './types.js'
 
 const ESCAPES: Record<string, string> = {
@@ -70,29 +70,37 @@ export interface PublicRead {
  */
 export function readPublicConfig(manifest: TypedManifest, config: unknown): PublicRead {
   const out: PublicRead = { values: {}, rejected: [], unknown: [] }
-  const source =
-    config && typeof config === 'object' && !Array.isArray(config)
-      ? (config as Record<string, unknown>)
-      : {}
+  const source = asRecord(config)
   for (const name of Object.keys(source))
     if (manifest.keys[name]?.kind !== 'public') out.unknown.push(name)
   for (const name of manifest.names) {
     const spec = manifest.keys[name]!
-    if (spec.kind !== 'public') continue
-    const value = source[name]
-    if (value === undefined || value === null) {
-      if (spec.hasDefault) out.values[name] = spec.default
-      continue
-    }
-    try {
-      out.values[name] =
-        spec.type.name === 'json'
-          ? value
-          : spec.type.coerce(typeof value === 'string' ? value : JSON.stringify(value))
-    } catch {
-      out.rejected.push(name)
-      if (spec.hasDefault) out.values[name] = spec.default
-    }
+    if (spec.kind === 'public') readPublicKey(name, spec, source[name], out)
   }
   return out
+}
+
+function asRecord(config: unknown): Record<string, unknown> {
+  return config && typeof config === 'object' && !Array.isArray(config)
+    ? (config as Record<string, unknown>)
+    : {}
+}
+
+/** The typed value of a public key. It throws when the value does not have the type. */
+function coercePublic(spec: KeySpec, value: unknown): unknown {
+  if (spec.type.name === 'json') return value
+  return spec.type.coerce(typeof value === 'string' ? value : JSON.stringify(value))
+}
+
+function readPublicKey(name: string, spec: KeySpec, value: unknown, out: PublicRead): void {
+  if (value === undefined || value === null) {
+    if (spec.hasDefault) out.values[name] = spec.default
+    return
+  }
+  try {
+    out.values[name] = coercePublic(spec, value)
+  } catch {
+    out.rejected.push(name)
+    if (spec.hasDefault) out.values[name] = spec.default
+  }
 }

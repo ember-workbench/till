@@ -74,7 +74,129 @@ export function contextFor(
   }
 }
 
-/** Resolves the keys of one environment. */
+type Answers = Map<string, Resolution | Description>
+type Source = { key: KeyModel; source: SourceModel }
+
+/** One batch of references for each store, with no duplicates. */
+function batchReferences(sources: Source[]): Map<Scheme, Map<string, Reference>> {
+  const batches = new Map<Scheme, Map<string, Reference>>()
+  for (const { source } of sources) {
+    if (source.type !== 'reference') continue
+    const { reference } = source
+    const batch = batches.get(reference.scheme) ?? new Map<string, Reference>()
+    batch.set(reference.raw, reference)
+    batches.set(reference.scheme, batch)
+  }
+  return batches
+}
+
+function failAll(references: Reference[], error: StoreError, answers: Answers): void {
+  for (const r of references) answers.set(r.raw, { ok: false, error })
+}
+
+/** Asks one provider for one batch. A provider that throws gives an error for each reference. */
+async function askProvider(
+  provider: Provider,
+  references: Reference[],
+  context: ProviderContext,
+  options: ResolveOptions,
+): Promise<Answers | StoreError> {
+  try {
+    return options.describeOnly
+      ? await provider.describe(references, context)
+      : await provider.resolve(references, context)
+  } catch (cause) {
+    // A provider must not throw, but if one does, its message can hold anything: keep only
+    // the class of the error.
+    const name = cause instanceof Error ? cause.name : 'error'
+    return storeError('unavailable', `${provider.name} failed (${name})`)
+  }
+}
+
+/** The state that one run of `resolveEnvironment` shares between its steps. */
+interface Run {
+  providers: Providers
+  context: ProviderContext
+  options: ResolveOptions
+  sources: Source[]
+  answers: Answers
+  stores: StoreUse[]
+}
+
+async function readStore(run: Run, scheme: Scheme, batch: Map<string, Reference>): Promise<void> {
+  const references = [...batch.values()]
+  const provider = run.providers[scheme]
+  run.stores.push({
+    scheme,
+    name: STORE_NAMES[scheme],
+    keys: run.sources.filter(
+      s => s.source.type === 'reference' && s.source.reference.scheme === scheme,
+    ).length,
+  })
+  if (!provider) {
+    const error = storeError('unavailable', `no provider for ${scheme}:// references`)
+    failAll(references, error, run.answers)
+    return
+  }
+  const result = await askProvider(provider, references, run.context, run.options)
+  if (!(result instanceof Map)) {
+    failAll(references, result, run.answers)
+    return
+  }
+  for (const r of references)
+    run.answers.set(
+      r.raw,
+      result.get(r.raw) ?? {
+        ok: false,
+        error: storeError('unavailable', `${provider.name} gave no answer for ${r.raw}`),
+      },
+    )
+}
+
+/** The raw string and version of a key, or the final result when the key has none. */
+async function readSource(
+  source: SourceModel,
+  key: KeyModel,
+  answers: Answers,
+): Promise<KeyResult> {
+  const result: KeyResult = { key, source, status: 'ok' }
+  if (source.type === 'none') {
+    result.status = key.optional ? 'none' : 'missing'
+    return result
+  }
+  if (source.type === 'reference') {
+    const answer = answers.get(source.reference.raw)!
+    if (!answer.ok) {
+      result.status = 'error'
+      result.error = answer.error
+      return result
+    }
+    result.version = answer.version
+    if ('value' in answer) result.raw = answer.value
+    return result
+  }
+  result.raw = source.value
+  result.version = `${source.type}:${await shortHash(source.value)}`
+  return result
+}
+
+/** Coerces the raw string of a key into its typed value, or marks the key invalid. */
+function coerceResult(result: KeyResult): void {
+  const { key, raw } = result
+  if (raw === undefined) return
+  try {
+    result.value = typeFor(key.type, key.values).coerce(raw)
+  } catch (error) {
+    if (!(error instanceof CoercionError)) throw error
+    result.status = 'invalid'
+    result.invalid = `type ${key.type}: ${error.message}`
+  }
+}
+
+/**
+ * Resolves the keys of one environment.
+ */
+// skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
 export async function resolveEnvironment(
   manifest: ManifestModel,
   environment: EnvironmentModel,
@@ -84,94 +206,21 @@ export async function resolveEnvironment(
 ): Promise<ResolveResult> {
   const keys = manifest.keys.filter(k => !options.keys || options.keys.includes(k.name))
   const sources = keys.map(key => ({ key, source: sourceOf(key, environment.name) }))
-
-  // One batch of references for each store, with no duplicates.
-  const batches = new Map<Scheme, Map<string, Reference>>()
-  for (const { source } of sources) {
-    if (source.type !== 'reference') continue
-    const { reference } = source
-    const batch = batches.get(reference.scheme) ?? new Map<string, Reference>()
-    batch.set(reference.raw, reference)
-    batches.set(reference.scheme, batch)
-  }
-
-  const answers = new Map<string, Resolution | Description>()
-  const stores: StoreUse[] = []
+  const run: Run = { providers, context, options, sources, answers: new Map(), stores: [] }
   await Promise.all(
-    [...batches].map(async ([scheme, batch]) => {
-      const references = [...batch.values()]
-      const provider = providers[scheme]
-      stores.push({
-        scheme,
-        name: STORE_NAMES[scheme],
-        keys: sources.filter(
-          s => s.source.type === 'reference' && s.source.reference.scheme === scheme,
-        ).length,
-      })
-      if (!provider) {
-        const error = storeError('unavailable', `no provider for ${scheme}:// references`)
-        for (const r of references) answers.set(r.raw, { ok: false, error })
-        return
-      }
-      let result: Map<string, Resolution | Description>
-      try {
-        result = options.describeOnly
-          ? await provider.describe(references, context)
-          : await provider.resolve(references, context)
-      } catch (cause) {
-        // A provider must not throw, but if one does, its message can hold anything: keep only
-        // the class of the error.
-        const name = cause instanceof Error ? cause.name : 'error'
-        const error = storeError('unavailable', `${provider.name} failed (${name})`)
-        for (const r of references) answers.set(r.raw, { ok: false, error })
-        return
-      }
-      for (const r of references)
-        answers.set(
-          r.raw,
-          result.get(r.raw) ?? {
-            ok: false,
-            error: storeError('unavailable', `${provider.name} gave no answer for ${r.raw}`),
-          },
-        )
-    }),
+    [...batchReferences(sources)].map(([scheme, batch]) => readStore(run, scheme, batch)),
   )
-  stores.sort((a, b) => a.name.localeCompare(b.name))
+  run.stores.sort((a, b) => a.name.localeCompare(b.name))
 
   const results: KeyResult[] = []
   const envVars: Record<string, string> = {}
   const values: Record<string, unknown> = {}
   for (const { key, source } of sources) {
-    const result: KeyResult = { key, source, status: 'ok' }
-    if (source.type === 'none') {
-      result.status = key.optional ? 'none' : 'missing'
-      results.push(result)
-      continue
-    }
-    if (source.type === 'reference') {
-      const answer = answers.get(source.reference.raw)!
-      if (!answer.ok) {
-        result.status = 'error'
-        result.error = answer.error
-        results.push(result)
-        continue
-      }
-      result.version = answer.version
-      if ('value' in answer) result.raw = answer.value
-    } else {
-      result.raw = source.value
-      result.version = `${source.type}:${await shortHash(source.value)}`
-    }
-    if (result.raw !== undefined) {
-      try {
-        result.value = typeFor(key.type, key.values).coerce(result.raw)
-        envVars[key.name] = result.raw
-        values[key.name] = result.value
-      } catch (error) {
-        if (!(error instanceof CoercionError)) throw error
-        result.status = 'invalid'
-        result.invalid = `type ${key.type}: ${error.message}`
-      }
+    const result = await readSource(source, key, run.answers)
+    if (result.status === 'ok') coerceResult(result)
+    if (result.status === 'ok' && result.raw !== undefined) {
+      envVars[key.name] = result.raw
+      values[key.name] = result.value
     }
     results.push(result)
   }
@@ -181,6 +230,6 @@ export async function resolveEnvironment(
     envVars,
     values,
     ok: results.every(r => r.status === 'ok' || r.status === 'none'),
-    stores,
+    stores: run.stores,
   }
 }

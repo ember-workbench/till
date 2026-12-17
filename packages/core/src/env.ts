@@ -1,5 +1,5 @@
 // The env contract of SPEC section 9.4, and the reports of missing and invalid keys.
-import type { TillEnvOf, TypedManifest } from './define.js'
+import type { KeySpec, TillEnvOf, TypedManifest } from './define.js'
 import type { Kind, TypeName } from './types.js'
 import { CoercionError } from './types.js'
 
@@ -22,26 +22,27 @@ export interface EnvReadResult {
 
 export type EnvSource = Record<string, string | undefined>
 
+/** Reads one key into the result: its value, or its place in `missing` or `invalid`. */
+function readEnvKey(name: string, spec: KeySpec, raw: string | undefined, result: EnvReadResult) {
+  const problem = { key: name, kind: spec.kind, type: spec.type.name }
+  if (raw === undefined) {
+    if (spec.hasDefault) result.values[name] = spec.default
+    else if (spec.optional) result.values[name] = undefined
+    else result.missing.push(problem)
+    return
+  }
+  try {
+    result.values[name] = spec.type.coerce(raw)
+  } catch (error) {
+    if (!(error instanceof CoercionError)) throw error
+    result.invalid.push({ ...problem, error: error.message })
+  }
+}
+
 /** Reads each key of the manifest from env vars, typed. Reports every problem, not the first. */
 export function readEnv(manifest: TypedManifest, source: EnvSource): EnvReadResult {
   const result: EnvReadResult = { values: {}, missing: [], invalid: [] }
-  for (const name of manifest.names) {
-    const spec = manifest.keys[name]!
-    const problem = { key: name, kind: spec.kind, type: spec.type.name }
-    const raw = source[name]
-    if (raw === undefined) {
-      if (spec.hasDefault) result.values[name] = spec.default
-      else if (spec.optional) result.values[name] = undefined
-      else result.missing.push(problem)
-      continue
-    }
-    try {
-      result.values[name] = spec.type.coerce(raw)
-    } catch (error) {
-      if (!(error instanceof CoercionError)) throw error
-      result.invalid.push({ ...problem, error: error.message })
-    }
-  }
+  for (const name of manifest.names) readEnvKey(name, manifest.keys[name]!, source[name], result)
   return result
 }
 
@@ -81,6 +82,7 @@ export function formatProblems(
 /** The error of a boot check: some keys are missing or not valid. */
 export class TillMissingKeysError extends Error {
   override name = 'TillMissingKeysError'
+  // skillsaw-exempt CQ-PARAM: Public API. A change of the parameters breaks the callers.
   constructor(
     readonly missing: KeyProblem[],
     readonly invalid: InvalidKey[],

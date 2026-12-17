@@ -43,6 +43,35 @@ function tsLiteral(value: Json): string {
 
 const TS_FUNCTION = { secret: 'secret', server: 'server', public: 'publicKey' } as const
 
+/** The TypeScript type of a key. An enum key adds its class to `enums`, other types an import. */
+function tsType(key: KeyModel, imports: Set<string>, enums: string[]): string {
+  if (key.type !== 'enum') {
+    imports.add(key.type)
+    return key.type
+  }
+  const type = pascalCase(key.name)
+  const members = (key.values ?? []).map(
+    v => `  static ${pascalCase(v)} = ${type}.of(${tsString(v)})`,
+  )
+  enums.push(`export class ${type} extends Enum {\n${members.join('\n')}\n}`)
+  return type
+}
+
+function tsArguments(key: KeyModel, type: string): string[] {
+  const def = typedDefault(key)
+  const args = [type]
+  if (def !== undefined) args.push(tsLiteral(def))
+  if (key.optional) args.push(...(def === undefined ? ['undefined'] : []), '{ optional: true }')
+  return args
+}
+
+function tsCoreImport(imports: Set<string>): string {
+  const names = [...imports].sort()
+  const single = `import { ${names.join(', ')} } from '@till-ts/core'`
+  if (single.length <= WIDTH) return single
+  return `import {\n${names.map(n => `  ${n},`).join('\n')}\n} from '@till-ts/core'`
+}
+
 export function generateTypeScript(manifest: ManifestModel): string {
   const imports = new Set<string>(['defineManifest'])
   const enums: string[] = []
@@ -50,33 +79,13 @@ export function generateTypeScript(manifest: ManifestModel): string {
   for (const key of manifest.keys) {
     const fn = TS_FUNCTION[key.kind]
     imports.add(fn)
-    let type: string
-    if (key.type === 'enum') {
-      type = pascalCase(key.name)
-      const members = (key.values ?? []).map(
-        v => `  static ${pascalCase(v)} = ${type}.of(${tsString(v)})`,
-      )
-      enums.push(`export class ${type} extends Enum {\n${members.join('\n')}\n}`)
-    } else {
-      type = key.type
-      imports.add(type)
-    }
-    const def = typedDefault(key)
-    const args = [type]
-    if (def !== undefined) args.push(tsLiteral(def))
-    if (key.optional) args.push(...(def === undefined ? ['undefined'] : []), '{ optional: true }')
+    const args = tsArguments(key, tsType(key, imports, enums))
     if (key.description) lines.push(`  /** ${key.description.replace(/\*\//g, '* /')} */`)
     lines.push(`  ${key.name}: ${fn}(${args.join(', ')}),`)
   }
-  const names = [...imports].sort()
-  const single = `import { ${names.join(', ')} } from '@till-ts/core'`
-  const coreImport =
-    single.length <= WIDTH
-      ? single
-      : `import {\n${names.map(n => `  ${n},`).join('\n')}\n} from '@till-ts/core'`
   const out = [`// ${HEADER}`]
   if (enums.length > 0) out.push(`import { Enum } from '@real-enums/core'`)
-  out.push(coreImport, '')
+  out.push(tsCoreImport(imports), '')
   for (const e of enums) out.push(e, '')
   out.push(`export const manifest = defineManifest({`, ...lines, `})`, '')
   return out.join('\n')
@@ -125,16 +134,24 @@ export function generateRuby(manifest: ManifestModel): string {
 
 // Python.
 
+function pythonObject(value: { [key: string]: Json }): string {
+  const entries = Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${pythonLiteral(v)}`)
+  return `{${entries.join(', ')}}`
+}
+
+const PYTHON_CONSTANTS = new Map<Json, string>([
+  [null, 'None'],
+  [true, 'True'],
+  [false, 'False'],
+])
+
 function pythonLiteral(value: Json): string {
-  if (value === null) return 'None'
-  if (value === true) return 'True'
-  if (value === false) return 'False'
+  const constant = PYTHON_CONSTANTS.get(value)
+  if (constant !== undefined) return constant
   if (typeof value === 'string') return JSON.stringify(value)
   if (typeof value === 'number') return String(value)
   if (Array.isArray(value)) return `[${value.map(pythonLiteral).join(', ')}]`
-  return `{${Object.entries(value)
-    .map(([k, v]) => `${JSON.stringify(k)}: ${pythonLiteral(v)}`)
-    .join(', ')}}`
+  return pythonObject(value as { [key: string]: Json })
 }
 
 const PYTHON_TYPE: Record<string, string> = {
@@ -148,6 +165,27 @@ const PYTHON_TYPE: Record<string, string> = {
 
 const PYTHON_KIND = { secret: 'Secret', server: 'Server', public: 'Public' } as const
 
+/** The Python type of a key, and what it needs: `Literal` for an enum, an import for a class. */
+function pythonType(key: KeyModel, imports: Set<string>): { type: string; literal: boolean } {
+  if (key.type === 'enum') {
+    const values = (key.values ?? []).map(v => JSON.stringify(v)).join(', ')
+    return { type: `Literal[${values}]`, literal: true }
+  }
+  const type = PYTHON_TYPE[key.type]!
+  if (!['str', 'int', 'float', 'bool'].includes(type)) imports.add(type)
+  return { type, literal: false }
+}
+
+function pythonLines(key: KeyModel, kind: string, type: string): string[] {
+  const def = typedDefault(key)
+  const none = key.optional && def === undefined ? ' | None' : ''
+  let line = `    ${key.name.toLowerCase()}: ${kind}[${type}${none}]`
+  if (def !== undefined) line += ` = ${pythonLiteral(def)}`
+  else if (key.optional) line += ' = None'
+  if (!key.description) return [line]
+  return [line, `    """${key.description.replace(/"""/g, '\\"\\"\\"')}"""`]
+}
+
 export function generatePython(manifest: ManifestModel): string {
   const imports = new Set<string>(['TillEnv'])
   let literal = false
@@ -155,20 +193,9 @@ export function generatePython(manifest: ManifestModel): string {
   for (const key of manifest.keys) {
     const kind = PYTHON_KIND[key.kind]
     imports.add(kind)
-    let type: string
-    if (key.type === 'enum') {
-      literal = true
-      type = `Literal[${(key.values ?? []).map(v => JSON.stringify(v)).join(', ')}]`
-    } else {
-      type = PYTHON_TYPE[key.type]!
-      if (!['str', 'int', 'float', 'bool'].includes(type)) imports.add(type)
-    }
-    const def = typedDefault(key)
-    let line = `    ${key.name.toLowerCase()}: ${kind}[${type}${key.optional && def === undefined ? ' | None' : ''}]`
-    if (def !== undefined) line += ` = ${pythonLiteral(def)}`
-    else if (key.optional) line += ' = None'
-    lines.push(line)
-    if (key.description) lines.push(`    """${key.description.replace(/"""/g, '\\"\\"\\"')}"""`)
+    const typed = pythonType(key, imports)
+    literal ||= typed.literal
+    lines.push(...pythonLines(key, kind, typed.type))
   }
   const out = [`# ${HEADER}`]
   if (literal) out.push('from typing import Literal', '')
