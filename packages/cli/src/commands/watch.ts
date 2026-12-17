@@ -61,12 +61,8 @@ function listenForEvents(port: string, wake: () => void): void {
 }
 
 /** The watcher, with the publisher of the live section (none for `--dry-run`). */
-async function makeWatcher(
-  deps: Deps,
-  chosen: Chosen,
-  dryRun: boolean,
-  say: (line: string) => void,
-) {
+async function makeWatcher(deps: Deps, chosen: Chosen, dryRun: boolean) {
+  const say = (line: string) => deps.stdout.write(`${line}\n`)
   const live = chosen.manifest.live
   const s = style(deps.stdout, deps.env)
   const token = live?.token ? await readToken(deps, chosen, live.token, 'live.token') : undefined
@@ -83,6 +79,24 @@ async function makeWatcher(
         await syncTarget(deps, chosen, target, { plan: false, prune: false })
     },
   })
+}
+
+function banner(chosen: Chosen): string {
+  const { live } = chosen.manifest
+  const publish = live ? `${live.publish} ${live.url}` : 'dry run'
+  return `till watch · ${chosen.environment.name} · ${publish} · versions only, no secret value is read`
+}
+
+/** A poll that prints the error of a failed poll, and does not stop the watcher. */
+function pollWith(deps: Deps, watcher: ReturnType<typeof createWatcher>) {
+  const s = style(deps.stdout, deps.env)
+  return async () => {
+    try {
+      await watcher.poll()
+    } catch (error) {
+      deps.stderr.write(`  ${s.bad} ${(error as Error).name}: ${(error as Error).message}\n`)
+    }
+  }
 }
 
 export async function watch(argv: string[], deps: Deps): Promise<number> {
@@ -104,18 +118,10 @@ export async function watch(argv: string[], deps: Deps): Promise<number> {
     )
   const s = style(deps.stdout, deps.env)
   const say = (line: string) => deps.stdout.write(`${line}\n`)
-  const watcher = await makeWatcher(deps, chosen, args.flags.has('dry-run'), say)
+  const watcher = await makeWatcher(deps, chosen, args.flags.has('dry-run'))
 
-  say(
-    `till watch · ${chosen.environment.name} · ${live ? `${live.publish} ${live.url}` : 'dry run'} · versions only, no secret value is read`,
-  )
-  const poll = async () => {
-    try {
-      await watcher.poll()
-    } catch (error) {
-      deps.stderr.write(`  ${s.bad} ${(error as Error).name}: ${(error as Error).message}\n`)
-    }
-  }
+  say(banner(chosen))
+  const poll = pollWith(deps, watcher)
   await poll()
   say(`  ${s.ok} ${watcher.versions().size} versions read. Public config sent.`)
   if (args.flags.has('once')) return 0

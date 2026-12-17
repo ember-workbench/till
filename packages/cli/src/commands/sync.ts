@@ -17,7 +17,7 @@ import {
 } from '../context.js'
 import type { SyncPlan } from '../sync/plan.js'
 import { planIsEmpty, planSync } from '../sync/plan.js'
-import type { DesiredValue } from '../sync/targets.js'
+import type { DesiredValue, TargetAdapter } from '../sync/targets.js'
 import { adapterFor } from '../sync/targets.js'
 
 /** The libsodium sealed box that GitHub needs for a secret. */
@@ -32,6 +32,12 @@ export async function seal(value: string, publicKey: string): Promise<string> {
 }
 
 type Out = (line: string) => void
+
+/** Where the lines of a sync go, and the marks that they use. */
+interface Printer {
+  out: Out
+  s: Style
+}
 
 /** The target of the manifest, and its place for the environment. */
 function findTarget(chosen: Chosen, targetName: string): { target: TargetModel; where: string } {
@@ -80,6 +86,25 @@ function countsOf(plan: SyncPlan): string {
   ].join(', ')
 }
 
+/** Prints the plan. It gives true when the plan has a change to write. */
+function printPlan(plan: SyncPlan, name: string, { out, s }: Printer): boolean {
+  for (const line of table(planRows(plan), '  ')) out(line)
+  if (plan.note) out(`  ${s.warn} ${plan.note}`)
+  if (!planIsEmpty(plan)) return true
+  out(`${s.ok} ${name} is in sync. Nothing to write.`)
+  return false
+}
+
+/** Writes the plan to the target, and says what the target does next. */
+async function applyPlan(adapter: TargetAdapter, plan: SyncPlan, { out, s }: Printer) {
+  await adapter.apply([...plan.add, ...plan.change], plan.remove, plan.record, plan.marker)
+  const writes = plan.add.length + plan.change.length
+  const record = adapter.readsRecord ? ' and the TILL_SYNC record' : ''
+  out(
+    `${s.ok} wrote ${plural(writes, 'key')}${record}${plan.remove.length ? `, removed ${plan.remove.length}` : ''}. No value was printed.`,
+  )
+}
+
 export async function syncTarget(
   deps: Deps,
   chosen: Chosen,
@@ -105,24 +130,12 @@ export async function syncTarget(
     readsRecord: adapter.readsRecord,
     prune: options.prune,
   })
-
-  for (const line of table(planRows(plan), '  ')) out(line)
-  if (plan.note) out(`  ${s.warn} ${plan.note}`)
-  if (planIsEmpty(plan)) {
-    out(`${s.ok} ${target.name} is in sync. Nothing to write.`)
-    return true
+  if (!printPlan(plan, target.name, { out, s })) return true
+  if (options.plan) out(`${countsOf(plan)}. Plan only: nothing was written.`)
+  else {
+    await applyPlan(adapter, plan, { out, s })
+    out(AFTER[target.type])
   }
-  if (options.plan) {
-    out(`${countsOf(plan)}. Plan only: nothing was written.`)
-    return true
-  }
-  await adapter.apply([...plan.add, ...plan.change], plan.remove, plan.record, plan.marker)
-  const writes = plan.add.length + plan.change.length
-  const record = adapter.readsRecord ? ' and the TILL_SYNC record' : ''
-  out(
-    `${s.ok} wrote ${plural(writes, 'key')}${record}${plan.remove.length ? `, removed ${plan.remove.length}` : ''}. No value was printed.`,
-  )
-  out(AFTER[target.type])
   return true
 }
 

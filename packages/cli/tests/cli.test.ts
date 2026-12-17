@@ -1252,3 +1252,95 @@ describe('till gen, in more detail', () => {
     expect(existsSync(join(dir, 'src/till.gen.ts'))).toBe(false)
   })
 })
+
+describe('till scan, in more detail', () => {
+  const build = async (text: string) => {
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(join(dir, 'dist'))
+    writeFileSync(join(dir, 'dist', 'app.js'), text)
+  }
+  const stripe = 'sk_live_51HxQabcdefghijklmnop'
+
+  it('needs a directory', async () => {
+    const w = world()
+    expect(await main(['scan'], w.deps)).toBe(2)
+    expect(w.err.text).toContain('till scan needs a directory: till scan dist')
+  })
+
+  it('fails when the path is not a directory', async () => {
+    writeFileSync(join(dir, 'file.txt'), 'x')
+    const w = world()
+    expect(await main(['scan', 'file.txt'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('file.txt is not a directory')
+    expect(await main(['scan', 'nowhere'], w.deps)).toBe(1)
+  })
+
+  it('counts the secret values of a clean build', async () => {
+    await build('const mode = "hosted"')
+    const w = world()
+    expect(await main(['scan', 'dist', '-e', 'production'], w.deps)).toBe(0)
+    expect(w.out.text).toBe('[till] scan of dist: 2 secret values, 0 found\n')
+  })
+
+  it('reads the secret values from the env with --from-env, and not from a store', async () => {
+    await build(`const k = "${stripe}"`)
+    const w = world({ STRIPE_SECRET_KEY: stripe })
+    expect(await main(['scan', 'dist', '--from-env'], w.deps)).toBe(1)
+    expect(w.aws.calls.resolve + w.op.calls.resolve).toBe(0)
+    expect(w.err.text).toContain('[till] scan of dist: 1 secret value found')
+    expect(w.err.text).toContain('✗ STRIPE_SECRET_KEY (secret) in app.js\n')
+    expect(w.err.text).toContain('rotate the key.')
+    noValueIn(w.all())
+  })
+
+  it('reads the secret values from the env under till run', async () => {
+    await build(`const k = "${stripe}"`)
+    const w = world({ TILL_RUN: '1', STRIPE_SECRET_KEY: stripe })
+    expect(await main(['scan', 'dist'], w.deps)).toBe(1)
+    expect(w.aws.calls.resolve + w.op.calls.resolve).toBe(0)
+  })
+
+  it('does not scan a value of the env that is shorter than the minimum', async () => {
+    await build('const k = "abc"')
+    const w = world({ TILL_RUN: '1', WEB_CONCURRENCY: 'abc', DATABASE_URL: 'abc' })
+    expect(await main(['scan', 'dist'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('0 secret values, 0 found')
+  })
+
+  it('names the form of a value that is not plain text', async () => {
+    await build(
+      `const k = "${encodeURIComponent('postgres://app:hunter2-long-password@db.internal:5432/app')}"`,
+    )
+    const w = world()
+    expect(await main(['scan', 'dist', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('✗ DATABASE_URL (secret) in app.js (url-encoded)\n')
+  })
+})
+
+describe('the token of a target', () => {
+  const heroku = 'https://api.heroku.com/apps/acme-prod/config-vars'
+  const withToken = (token: string) =>
+    MANIFEST.replace('token: env:HEROKU_API_KEY', `token: ${token}`)
+
+  it('can be a reference to a store', async () => {
+    writeManifest(withToken('op://Dev/App/stripe'))
+    const w = world({}, { [`GET ${heroku}`]: {} })
+    let auth = ''
+    const inner = w.deps.fetch
+    w.deps.fetch = (async (url: string, init?: RequestInit) => {
+      auth = String((init?.headers as Record<string, string>).Authorization)
+      return inner(url, init)
+    }) as typeof fetch
+    expect(await main(['sync', 'heroku', '-e', 'production', '--plan'], w.deps)).toBe(0)
+    expect(auth).toBe(`Bearer ${SECRETS['op://Dev/App/stripe']}`)
+    noValueIn(w.all())
+  })
+
+  it('fails when the store cannot give the token', async () => {
+    writeManifest(withToken('op://Dev/App/missing'))
+    const w = world()
+    expect(await main(['sync', 'heroku', '-e', 'production', '--plan'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('target heroku: the token cannot be read: ')
+    expect(w.err.text).toContain('op://Dev/App/missing is not in the store')
+  })
+})

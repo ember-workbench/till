@@ -22,13 +22,16 @@ export async function markerName(record: SyncRecord): Promise<string> {
   return `${MARKER_PREFIX}${(await shortHash(JSON.stringify(record), 16)).toUpperCase()}`
 }
 
+/** What the plan is made from. */
+interface PlanInput {
+  desired: DesiredValue[]
+  state: TargetState
+  prune: boolean
+}
+
 /** The plan for a target that gives the record back: the record says what sync wrote. */
-function planFromRecord(
-  plan: SyncPlan,
-  desired: DesiredValue[],
-  state: TargetState,
-  prune: boolean,
-): void {
+function planFromRecord(plan: SyncPlan, input: PlanInput): void {
+  const { desired, state, prune } = input
   const old = state.record?.keys ?? {}
   for (const d of desired) {
     if (!state.names.has(d.key) || !(d.key in old)) plan.add.push(d)
@@ -43,12 +46,8 @@ function planFromRecord(
 }
 
 /** The plan for a target that cannot give the record back: a marker name stands for it. */
-async function planFromMarker(
-  plan: SyncPlan,
-  desired: DesiredValue[],
-  state: TargetState,
-  prune: boolean,
-): Promise<void> {
+async function planFromMarker(plan: SyncPlan, input: PlanInput): Promise<void> {
+  const { desired, state, prune } = input
   const marker = await markerName(plan.record)
   const oldMarkers = [...state.names].filter(n => n.startsWith(MARKER_PREFIX) && n !== marker)
   if (state.names.has(marker)) plan.same.push(...desired)
@@ -81,8 +80,9 @@ export async function planSync(
     record,
     marker: { remove: [] },
   }
-  if (options.readsRecord) planFromRecord(plan, desired, state, options.prune)
-  else await planFromMarker(plan, desired, state, options.prune)
+  const input: PlanInput = { desired, state, prune: options.prune }
+  if (options.readsRecord) planFromRecord(plan, input)
+  else await planFromMarker(plan, input)
   return plan
 }
 

@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { ResolveResult } from '@till-ts/core/manifest'
 import { resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Chosen, Deps, Parsed, Style } from '../context.js'
+import type { Chosen, Deps, Parsed } from '../context.js'
 import {
   UsageError,
   chooseEnv,
@@ -201,16 +201,18 @@ async function watchVersions(ctx: RunContext, state: RunState): Promise<void> {
   }
 }
 
-function failedStart(ctx: RunContext, result: ResolveResult, s: Style): number {
+function failedStart(ctx: RunContext, result: ResolveResult): number {
   const { stderr } = ctx.deps
+  const s = style(stderr, ctx.deps.env)
   stderr.write(`${header(ctx.chosen)}\n`)
   for (const line of keyLines(result, s)) stderr.write(`${line}\n`)
   stderr.write(`\n${summary(result)} ${ctx.command[0]} did not start. No value was printed.\n`)
   return 1
 }
 
-function announce(ctx: RunContext, result: ResolveResult, s: Style, elapsed: number): void {
+function announce(ctx: RunContext, result: ResolveResult, elapsed: number): void {
   const { say, command } = ctx
+  const s = style(ctx.deps.stderr, ctx.deps.env)
   say(header(ctx.chosen))
   const groups = sourceGroups(result).map(([label, n]) => [s.ok, label, plural(n, 'key')])
   for (const line of table(groups, '  ')) say(line)
@@ -251,7 +253,6 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
     loadManifest(deps, args.values.get('manifest')),
     args.values.get('env'),
   )
-  const s = style(deps.stderr, deps.env)
   const ctx = makeContext(args, deps, chosen, command)
 
   const started = deps.now()
@@ -261,8 +262,8 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
     deps.providers,
     chosen.context,
   )
-  if (!result.ok) return failedStart(ctx, result, s)
-  announce(ctx, result, s, deps.now() - started)
+  if (!result.ok) return failedStart(ctx, result)
+  announce(ctx, result, deps.now() - started)
 
   const state: RunState = {
     child: start(ctx, result),

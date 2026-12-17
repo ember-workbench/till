@@ -7,7 +7,7 @@ import { MIN_SCAN_LENGTH, scanText } from '@till-ts/core'
 import type { Language } from '@till-ts/core/manifest'
 import { GENERATORS, parseManifest, resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Deps, Loaded } from '../context.js'
+import type { Deps, Loaded, Parsed } from '../context.js'
 import {
   MANIFEST_NAME,
   UsageError,
@@ -18,23 +18,34 @@ import {
   style,
 } from '../context.js'
 
-/** Checks or writes one generated file. It gives true when the file is not current. */
-function genFile(deps: Deps, loaded: Loaded, [lang, path]: [Language, string], check: boolean) {
-  const s = style(deps.stdout, deps.env)
+type GenOutput = [Language, string]
+
+/** The text that Till writes for a file, and whether the file holds it now. */
+function genState(loaded: Loaded, [lang, path]: GenOutput) {
   const file = resolvePath(loaded.dir, path)
   const text = GENERATORS[lang](loaded.manifest)
-  const current = existsSync(file) && readFileSync(file, 'utf8') === text
-  if (check) {
-    deps.stdout.write(
-      `  ${current ? s.ok : s.bad} ${path}${current ? ' is current' : ' is not current: run `till gen`'}\n`,
-    )
-    return !current
-  }
-  if (current) deps.stdout.write(`  ${s.ok} ${path} is current\n`)
+  return { file, text, current: existsSync(file) && readFileSync(file, 'utf8') === text }
+}
+
+/** Reports one generated file. It gives true when the file is not current. */
+function checkGenFile(deps: Deps, loaded: Loaded, output: GenOutput): boolean {
+  const s = style(deps.stdout, deps.env)
+  const { current } = genState(loaded, output)
+  deps.stdout.write(
+    `  ${current ? s.ok : s.bad} ${output[1]}${current ? ' is current' : ' is not current: run `till gen`'}\n`,
+  )
+  return !current
+}
+
+/** Writes one generated file when it is not current. It gives false: nothing is stale. */
+function writeGenFile(deps: Deps, loaded: Loaded, output: GenOutput): boolean {
+  const s = style(deps.stdout, deps.env)
+  const { file, text, current } = genState(loaded, output)
+  if (current) deps.stdout.write(`  ${s.ok} ${output[1]} is current\n`)
   else {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, text)
-    deps.stdout.write(`  ${s.ok} wrote ${path}\n`)
+    deps.stdout.write(`  ${s.ok} wrote ${output[1]}\n`)
   }
   return false
 }
@@ -53,8 +64,8 @@ export async function gen(argv: string[], deps: Deps): Promise<number> {
     )
     return 1
   }
-  const check = args.flags.has('check')
-  const stale = outputs.filter(output => genFile(deps, loaded, output, check))
+  const handle = args.flags.has('check') ? checkGenFile : writeGenFile
+  const stale = outputs.filter(output => handle(deps, loaded, output))
   return stale.length > 0 ? 1 : 0
 }
 
@@ -80,6 +91,37 @@ export function scanDirectory(dir: string, secrets: ScanSecret[], base = dir): S
   return finds
 }
 
+/** The secret values that the scan looks for: from the env under `till run`, else from the stores. */
+async function secretsToScan(deps: Deps, loaded: Loaded, args: Parsed): Promise<ScanSecret[]> {
+  const secretKeys = loaded.manifest.keys.filter(k => k.kind === 'secret')
+  // Under `till run` the values are in the env already: no store is read again.
+  if (args.flags.has('from-env') || deps.env.TILL_RUN === '1')
+    return secretKeys
+      .filter(k => deps.env[k.name] !== undefined)
+      .map(k => ({ key: k.name, value: deps.env[k.name]! }))
+  const chosen = chooseEnv(deps, loaded, args.values.get('env'))
+  const result = await resolveEnvironment(
+    loaded.manifest,
+    chosen.environment,
+    deps.providers,
+    chosen.context,
+    { keys: secretKeys.map(k => k.name) },
+  )
+  return result.keys.filter(r => r.raw !== undefined).map(r => ({ key: r.key.name, value: r.raw! }))
+}
+
+function printFinds(deps: Deps, dir: string, finds: ScanFind[]): void {
+  const s = style(deps.stdout, deps.env)
+  deps.stderr.write(`[till] scan of ${dir}: ${plural(finds.length, 'secret value')} found\n`)
+  for (const find of finds)
+    deps.stderr.write(
+      `  ${s.bad} ${find.key} (secret) in ${find.file}${find.form === 'text' ? '' : ` (${find.form})`}\n`,
+    )
+  deps.stderr.write(
+    'Remove the value from browser code. If an older build shipped it, rotate the key.\n',
+  )
+}
+
 export async function scan(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
     flags: ['from-env'],
@@ -92,41 +134,14 @@ export async function scan(argv: string[], deps: Deps): Promise<number> {
   if (!existsSync(root) || !statSync(root).isDirectory())
     throw new UsageError(`${dir} is not a directory`, 1)
   const loaded = loadManifest(deps, args.values.get('manifest'))
-  const secretKeys = loaded.manifest.keys.filter(k => k.kind === 'secret')
-  let secrets: ScanSecret[]
-  // Under `till run` the values are in the env already: no store is read again.
-  if (args.flags.has('from-env') || deps.env.TILL_RUN === '1') {
-    secrets = secretKeys
-      .filter(k => deps.env[k.name] !== undefined)
-      .map(k => ({ key: k.name, value: deps.env[k.name]! }))
-  } else {
-    const chosen = chooseEnv(deps, loaded, args.values.get('env'))
-    const result = await resolveEnvironment(
-      loaded.manifest,
-      chosen.environment,
-      deps.providers,
-      chosen.context,
-      { keys: secretKeys.map(k => k.name) },
-    )
-    secrets = result.keys
-      .filter(r => r.raw !== undefined)
-      .map(r => ({ key: r.key.name, value: r.raw! }))
-  }
+  const secrets = await secretsToScan(deps, loaded, args)
   const checked = secrets.filter(s => s.value.length >= MIN_SCAN_LENGTH)
   const finds = scanDirectory(root, checked)
-  const s = style(deps.stdout, deps.env)
   if (finds.length === 0) {
     deps.stdout.write(`[till] scan of ${dir}: ${plural(checked.length, 'secret value')}, 0 found\n`)
     return 0
   }
-  deps.stderr.write(`[till] scan of ${dir}: ${plural(finds.length, 'secret value')} found\n`)
-  for (const find of finds)
-    deps.stderr.write(
-      `  ${s.bad} ${find.key} (secret) in ${find.file}${find.form === 'text' ? '' : ` (${find.form})`}\n`,
-    )
-  deps.stderr.write(
-    'Remove the value from browser code. If an older build shipped it, rotate the key.\n',
-  )
+  printFinds(deps, dir, finds)
   return 1
 }
 
@@ -198,8 +213,15 @@ const exampleKeyLines = (app: string) => [
   '',
 ]
 
+/** The app name and the 1Password vault of the references that `till init` writes. */
+interface Names {
+  app: string
+  vault: string
+}
+
 /** The lines of one key of a .env file. A secret gets references, and the others a default. */
-function envKeyLines(name: string, value: string, app: string, vault: string): string[] {
+function envKeyLines([name, value]: [string, string], names: Names): string[] {
+  const { app, vault } = names
   const g = guess(name, value)
   const lines = [`  ${name}:`, `    kind: ${g.kind}`]
   if (g.type !== 'string') lines.push(`    type: ${g.type}`)
@@ -214,16 +236,11 @@ function envKeyLines(name: string, value: string, app: string, vault: string): s
 }
 
 /** The key lines of a .env file, and the count of its secrets. */
-function fromEnvFile(
-  deps: Deps,
-  from: string,
-  app: string,
-  vault: string,
-): { lines: string[]; secrets: number } {
+function fromEnvFile(deps: Deps, from: string, names: Names): { lines: string[]; secrets: number } {
   const file = resolvePath(deps.cwd, from)
   if (!existsSync(file)) throw new UsageError(`${from} is not found`, 1)
   const entries = parseDotenv(readFileSync(file, 'utf8'))
-  const lines = entries.flatMap(([name, value]) => envKeyLines(name, value, app, vault))
+  const lines = entries.flatMap(entry => envKeyLines(entry, names))
   const secrets = entries.filter(([name, value]) => guess(name, value).kind === 'secret').length
   return { lines: entries.length === 0 ? ['  {}'] : lines, secrets }
 }
@@ -243,7 +260,7 @@ export async function init(argv: string[], deps: Deps): Promise<number> {
   const app = deps.cwd.split(/[\\/]/).pop() || 'app'
   const from = args.values.get('from')
   const keys = from
-    ? fromEnvFile(deps, from, app, args.values.get('vault') ?? 'Development')
+    ? fromEnvFile(deps, from, { app, vault: args.values.get('vault') ?? 'Development' })
     : { lines: exampleKeyLines(app), secrets: 0 }
   const text = [...HEAD_LINES, ...keys.lines, 'gen:', '  ts: till.gen.ts', ''].join('\n')
   if (!parseManifest(text).ok)
