@@ -153,4 +153,49 @@ describe('resolveEnvironment', () => {
     expect(JSON.stringify(result.keys.map(k => k.error))).not.toContain('sk_live')
     expect(result.keys[0]!.error?.message).toBe('AWS failed (TypeError)')
   })
+
+  it('reports a store that gives no answer for a reference', async () => {
+    const m = manifest()
+    const silent: Provider = {
+      scheme: 'aws-sm',
+      name: 'AWS',
+      resolve: async () => new Map(),
+      describe: async () => new Map(),
+    }
+    const result = await resolveEnvironment(m, m.environments[1]!, { 'aws-sm': silent }, ctx)
+    expect(result.keys[0]!.status).toBe('error')
+    expect(result.keys[0]!.error?.message).toBe(
+      'AWS gave no answer for aws-sm://acme/app#database_url',
+    )
+  })
+
+  it('names a thrown value that is not an Error with the word error', async () => {
+    const m = manifest()
+    const thrower: Provider = {
+      scheme: 'aws-sm',
+      name: 'AWS',
+      resolve: () => Promise.reject('sk_live_123456'),
+      describe: () => Promise.reject('x'),
+    }
+    const result = await resolveEnvironment(m, m.environments[1]!, { 'aws-sm': thrower }, ctx)
+    expect(result.keys[0]!.error?.message).toBe('AWS failed (error)')
+  })
+
+  it('marks a key with no source and no optional flag as missing', async () => {
+    const m = manifest()
+    const key = m.keys[0]!
+    const bare = { ...m, keys: [{ ...key, values_by_env: {} }] }
+    const result = await resolveEnvironment(bare, m.environments[1]!, {}, ctx)
+    expect(result.keys[0]!.status).toBe('missing')
+    expect(result.ok).toBe(false)
+    expect(result.stores).toEqual([])
+  })
+
+  it('reads only the keys that the option names', async () => {
+    const m = manifest()
+    const result = await resolveEnvironment(m, m.environments[0]!, {}, ctx, {
+      keys: ['WEB_CONCURRENCY'],
+    })
+    expect(result.keys.map(k => k.key.name)).toEqual(['WEB_CONCURRENCY'])
+  })
 })
