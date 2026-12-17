@@ -32,17 +32,39 @@ export function runtimeEnv(): Record<string, unknown> {
   throw new Error('Till: give the bindings of the Worker to tillEnv(manifest, bindings)')
 }
 
+function jsonText(value: unknown): string | undefined {
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return undefined
+  }
+}
+
 function textOf(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
   // A Workers var can be a JSON object (wrangler [vars]). A binding (KV, D1, a service) is not
   // a key of the manifest, so it is never read.
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return undefined
-  }
+  return jsonText(value)
+}
+
+function sourceOf(
+  manifest: TypedManifest,
+  bindings: Record<string, unknown>,
+): Record<string, string | undefined> {
+  const source: Record<string, string | undefined> = {}
+  for (const name of manifest.names) source[name] = textOf(bindings[name])
+  return source
+}
+
+function freezeEnv(values: Record<string, unknown>, keyCount: number): object {
+  return Object.freeze(
+    Object.defineProperty({ ...values }, Symbol.for('nodejs.util.inspect.custom'), {
+      value: () => `TillEnv(${keyCount} keys)`,
+      enumerable: false,
+    }),
+  )
 }
 
 /**
@@ -58,18 +80,11 @@ export function tillEnv<M extends TypedManifest>(
   let byManifest = cache.get(bindings)
   const hit = byManifest?.get(manifest)
   if (hit) return hit as TillEnvOf<M>
-  const source: Record<string, string | undefined> = {}
-  for (const name of manifest.names) source[name] = textOf(bindings[name])
-  const values = checkEnv(manifest, source, {
+  const values = checkEnv(manifest, sourceOf(manifest, bindings), {
     where: 'in bindings',
     hint: options.hint ?? 'Run `till sync` for the target of this environment.',
   }) as Record<string, unknown>
-  const env = Object.freeze(
-    Object.defineProperty({ ...values }, Symbol.for('nodejs.util.inspect.custom'), {
-      value: () => `TillEnv(${manifest.names.length} keys)`,
-      enumerable: false,
-    }),
-  )
+  const env = freezeEnv(values, manifest.names.length)
   if (!byManifest) cache.set(bindings, (byManifest = new WeakMap()))
   byManifest.set(manifest, env)
   return env as TillEnvOf<M>
@@ -94,6 +109,26 @@ interface Rewriter {
 }
 declare const HTMLRewriter: (new () => Rewriter) | undefined
 
+function rewriteWithRewriter(response: Response, config: Record<string, Json>): Response {
+  return new HTMLRewriter!()
+    .on('script#till-public', {
+      element(element) {
+        element.setInnerContent(safeJson(config), { html: true })
+      },
+    })
+    .transform(response)
+}
+
+async function replaceInText(response: Response, config: Record<string, Json>): Promise<Response> {
+  const headers = new Headers(response.headers)
+  headers.delete('content-length')
+  return new Response(injectPublicHtml(await response.text(), config), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  })
+}
+
 /**
  * Fills the empty `<script type="application/json" id="till-public">` of an HTML response with
  * the public keys (inject mode). It uses HTMLRewriter on Workers, which streams the page, and a
@@ -106,20 +141,7 @@ export async function injectPublic<M extends TypedManifest>(
 ): Promise<Response> {
   if (!/text\/html/i.test(response.headers.get('content-type') ?? '')) return response
   const config = publicValues(manifest, env)
-  if (typeof HTMLRewriter !== 'undefined' && HTMLRewriter) {
-    return new HTMLRewriter()
-      .on('script#till-public', {
-        element(element) {
-          element.setInnerContent(safeJson(config), { html: true })
-        },
-      })
-      .transform(response)
-  }
-  const headers = new Headers(response.headers)
-  headers.delete('content-length')
-  return new Response(injectPublicHtml(await response.text(), config), {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  })
+  if (typeof HTMLRewriter !== 'undefined' && HTMLRewriter)
+    return rewriteWithRewriter(response, config)
+  return replaceInText(response, config)
 }

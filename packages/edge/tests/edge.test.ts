@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { inspect } from 'node:util'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { defineManifest, int, json, oneOf, publicKey, secret, server, string } from '@till-ts/core'
 
@@ -23,6 +25,7 @@ const bindings = () => ({
 const page = '<html><head><script type="application/json" id="till-public"></script></head></html>'
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   delete (globalThis as Record<string, unknown>).HTMLRewriter
 })
 
@@ -71,7 +74,91 @@ describe('tillEnv', () => {
   })
 })
 
+describe('tillEnv, text of a binding', () => {
+  it('reads a number and a boolean as text, and a missing or null binding as absent', () => {
+    const b = { STRIPE_SECRET_KEY: 's', STRIPE_PUBLISHABLE_KEY: 'p', WEB_CONCURRENCY: 3 }
+    expect(tillEnv(manifest, b).WEB_CONCURRENCY).toBe(3)
+    const nulls = { ...b, WEB_CONCURRENCY: null, LIMITS: null }
+    const env = tillEnv(manifest, nulls)
+    expect(env.WEB_CONCURRENCY).toBe(2)
+    expect(env.LIMITS).toBeUndefined()
+    expect(tillEnv(manifest, { ...b, LIMITS: true }).LIMITS).toBe(true)
+  })
+
+  it('reads a value that JSON cannot write as absent', () => {
+    const loop: Record<string, unknown> = {}
+    loop.self = loop
+    const env = tillEnv(manifest, {
+      STRIPE_SECRET_KEY: 's',
+      STRIPE_PUBLISHABLE_KEY: 'p',
+      LIMITS: loop,
+    })
+    expect(env.LIMITS).toBeUndefined()
+  })
+
+  it('reads a bigint as absent', () => {
+    const env = tillEnv(manifest, {
+      STRIPE_SECRET_KEY: 's',
+      STRIPE_PUBLISHABLE_KEY: 'p',
+      LIMITS: 10n,
+    })
+    expect(env.LIMITS).toBeUndefined()
+  })
+
+  it('keeps one result for each manifest of the same bindings', () => {
+    const other = defineManifest({ A: server(string, 'a') })
+    const b = bindings()
+    const first = tillEnv(manifest, b)
+    const second = tillEnv(other, b)
+    expect(second).not.toBe(first)
+    expect(tillEnv(other, b)).toBe(second)
+    expect(tillEnv(manifest, b)).toBe(first)
+  })
+
+  it('does not show the values when it is inspected', () => {
+    const env = tillEnv(manifest, bindings())
+    expect(inspect(env)).toBe('TillEnv(5 keys)')
+  })
+
+  it('gives the default hint to the error', () => {
+    expect(() => tillEnv(manifest, {})).toThrow(
+      'Run `till sync` for the target of this environment.',
+    )
+  })
+
+  it('reads Deno.env when it is there', () => {
+    vi.stubGlobal('Deno', {
+      env: { toObject: () => ({ STRIPE_SECRET_KEY: 'd', STRIPE_PUBLISHABLE_KEY: 'pd' }) },
+    })
+    expect(tillEnv(manifest).STRIPE_SECRET_KEY).toBe('d')
+  })
+
+  it('throws when the runtime has no env', () => {
+    vi.stubGlobal('process', undefined)
+    let message = ''
+    try {
+      tillEnv(manifest)
+    } catch (e) {
+      message = (e as Error).message
+    }
+    vi.unstubAllGlobals()
+    expect(message).toBe('Till: give the bindings of the Worker to tillEnv(manifest, bindings)')
+  })
+})
+
 describe('injectPublic', () => {
+  it('drops the content length and keeps the status in a text replace', async () => {
+    const response = new Response(page, {
+      status: 203,
+      statusText: 'Odd',
+      headers: { 'content-type': 'text/html', 'content-length': String(page.length) },
+    })
+    const out = await injectPublic(response, manifest, tillEnv(manifest, bindings()))
+    expect(out.headers.has('content-length')).toBe(false)
+    expect(out.status).toBe(203)
+    expect(out.statusText).toBe('Odd')
+  })
+
   it('fills the tag with a text replace off Workers', async () => {
     const env = tillEnv(manifest, bindings())
     expect(publicValues(manifest, env)).toEqual({
