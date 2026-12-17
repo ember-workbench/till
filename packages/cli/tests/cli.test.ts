@@ -513,3 +513,296 @@ describe('the redactor', () => {
     expect(mask.push('abc\n')).toBe('abc\n')
   })
 })
+
+const writeManifest = (text: string) => writeFileSync(join(dir, 'till.yml'), text)
+
+describe('till status, in more detail', () => {
+  it('marks a generated file that is not current, then a current one', async () => {
+    const before = world()
+    expect(await main(['status'], before.deps)).toBe(0)
+    expect(before.out.text).toContain('not current: run `till gen`')
+    expect(await main(['gen'], world().deps)).toBe(0)
+    const after = world()
+    expect(await main(['status'], after.deps)).toBe(0)
+    expect(after.out.text).not.toContain('not current')
+    expect(after.out.text).toContain('Generated code')
+  })
+
+  it('shows the live settings', async () => {
+    writeManifest(
+      `${MANIFEST}live:\n  publish: dovetail-server\n  url: wss://live.example/dovetail\n  interval: 30s\n  events: aws-eventbridge\n`,
+    )
+    const w = world()
+    expect(await main(['status'], w.deps)).toBe(0)
+    expect(w.out.text).toContain(
+      'Live: dovetail-server · wss://live.example/dovetail · every 30 s · events: aws-eventbridge',
+    )
+  })
+
+  it('shows the versions of an environment with --versions, and no value', async () => {
+    const w = world()
+    expect(await main(['status', '--versions', '-e', 'production'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('Versions in production (no value is read)')
+    expect(w.out.text).toMatch(/DATABASE_URL +v1/)
+    expect(w.aws.calls.resolve).toBe(0)
+    noValueIn(w.all())
+  })
+})
+
+describe('till get, in more detail', () => {
+  it('needs a key', async () => {
+    const w = world()
+    expect(await main(['get'], w.deps)).toBe(2)
+    expect(w.err.text).toContain('till get needs a key')
+  })
+
+  it('fails for a key that the manifest does not have', async () => {
+    const w = world()
+    expect(await main(['get', 'NOPE'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('NOPE is not a key of the manifest')
+  })
+
+  it('shows the default of a key that is not secret', async () => {
+    const w = world()
+    expect(await main(['get', 'CHECKOUT_MODE', '-e', 'development'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('CHECKOUT_MODE · public · enum · development')
+    expect(w.out.text).toMatch(/source +default {2}embedded/)
+    expect(w.out.text).toContain('hidden: use --reveal to print it')
+  })
+
+  it('shows the key of a secret as hidden in a production environment', async () => {
+    const w = world()
+    expect(await main(['get', 'DATABASE_URL', '-e', 'production'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/value +hidden\n/)
+    expect(w.out.text).toMatch(/source +aws-sm {2}/)
+  })
+
+  it('prints a value that is not secret with --reveal, in production', async () => {
+    const w = world()
+    expect(await main(['get', 'CHECKOUT_MODE', '-e', 'production', '--reveal'], w.deps)).toBe(0)
+    expect(w.out.text).toBe('hosted\n')
+  })
+
+  it('fails with --reveal when the store has no value', async () => {
+    const w = world()
+    delete SECRETS['aws-sm://acme/app#mode']
+    try {
+      expect(await main(['get', 'CHECKOUT_MODE', '-e', 'production', '--reveal'], w.deps)).toBe(1)
+      expect(w.out.text).toBe('')
+      expect(w.err.text).toContain('CHECKOUT_MODE: ')
+    } finally {
+      SECRETS['aws-sm://acme/app#mode'] = 'hosted'
+    }
+  })
+
+  it('fails when the store gives an error, and shows the message as the version', async () => {
+    const w = world()
+    w.aws.provider.describe = async (refs: Reference[]) =>
+      new Map(
+        refs.map(r => [r.raw, { ok: false as const, error: storeError('denied', 'no access') }]),
+      )
+    expect(await main(['get', 'DATABASE_URL', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.out.text).toMatch(/version +no access/)
+  })
+})
+
+describe('till doctor', () => {
+  const generated = async () => {
+    expect(await main(['gen'], world().deps)).toBe(0)
+  }
+
+  it('passes when the manifest is valid and each file is current', async () => {
+    await generated()
+    const w = world()
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('· doctor')
+    expect(w.out.text).toContain('Node ')
+    expect(w.out.text).toContain('till.yml: valid, 4 keys')
+    expect(w.out.text).toContain('environment production')
+    expect(w.out.text).toContain('src/till.gen.ts is current')
+  })
+
+  it('fails when a generated file is not current', async () => {
+    const w = world()
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('src/till.gen.ts is not current')
+    expect(w.out.text).toContain('Run `till gen`')
+  })
+
+  it('stops when there is no manifest', async () => {
+    const w = world()
+    w.deps.cwd = mkdtempSync(join(tmpdir(), 'till-empty-'))
+    expect(await main(['doctor'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('till.yml')
+    expect(w.out.text).toContain('Run `till init`')
+  })
+
+  it('stops when the manifest is not valid', async () => {
+    writeManifest('version: 2\n')
+    const w = world()
+    expect(await main(['doctor'], w.deps)).toBe(1)
+    expect(w.out.text).toContain(': not valid')
+  })
+
+  it('stops when the environment is not known', async () => {
+    const w = world()
+    expect(await main(['doctor', '-e', 'nowhere'], w.deps)).toBe(1)
+    expect(w.out.text).toMatch(/✗ environment/)
+  })
+
+  it('fails when a store has no provider', async () => {
+    await generated()
+    const w = world()
+    w.deps.providers = {}
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('no provider for aws-sm://')
+  })
+
+  it('prints the checks of a provider, and the hint of a check that fails', async () => {
+    await generated()
+    const w = world()
+    w.aws.provider.doctor = async () => [
+      { ok: true, label: 'aws cli is there' },
+      { ok: false, label: 'aws credentials', hint: 'Run aws sso login' },
+    ]
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('aws cli is there')
+    expect(w.out.text).toContain('aws credentials')
+    expect(w.out.text).toContain('Run aws sso login')
+  })
+
+  it('runs the check of the AWS stores one time', async () => {
+    await generated()
+    writeManifest(
+      MANIFEST.replace(
+        'production: aws-sm://acme/app#stripe',
+        'production: aws-ssm:///acme/stripe',
+      ),
+    )
+    await generated()
+    const w = world()
+    let calls = 0
+    const doctor = async () => {
+      calls++
+      return [{ ok: true, label: 'aws credentials' }]
+    }
+    w.aws.provider.doctor = doctor
+    const ssm = store('aws-ssm').provider
+    ssm.doctor = doctor
+    w.deps.providers = { ...w.deps.providers, 'aws-ssm': ssm }
+    expect(await main(['doctor', '-e', 'production'], w.deps)).toBe(0)
+    expect(calls).toBe(1)
+  })
+})
+
+describe('till init, in more detail', () => {
+  const fresh = () => {
+    const folder = mkdtempSync(join(tmpdir(), 'till-init-'))
+    const w = world()
+    w.deps.cwd = folder
+    return { folder, w }
+  }
+
+  it('writes an example manifest with no .env', async () => {
+    const { folder, w } = fresh()
+    expect(await main(['init'], w.deps)).toBe(0)
+    const text = readFileSync(join(folder, 'till.yml'), 'utf8')
+    expect(text).toContain('  DATABASE_URL:\n    kind: secret\n    type: url\n')
+    expect(text).toContain('    development: postgres://localhost/')
+    expect(text).toContain('  WEB_CONCURRENCY:\n    kind: server\n    type: int\n    default: 2\n')
+    expect(text).toContain('gen:\n  ts: till.gen.ts\n')
+    expect(w.out.text).toBe(
+      'Wrote till.yml.\nNext: change the references to your stores, then run `till check`.\n',
+    )
+  })
+
+  it('does not write over a manifest without --force', async () => {
+    const { folder, w } = fresh()
+    writeFileSync(join(folder, 'till.yml'), 'old')
+    expect(await main(['init'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('till.yml is there already. Use --force to write over it.')
+    expect(readFileSync(join(folder, 'till.yml'), 'utf8')).toBe('old')
+    expect(await main(['init', '--force'], w.deps)).toBe(0)
+    expect(readFileSync(join(folder, 'till.yml'), 'utf8')).toContain('version: 1')
+  })
+
+  it('fails when the --from file is not there', async () => {
+    const { w } = fresh()
+    expect(await main(['init', '--from', 'missing.env'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('missing.env is not found')
+  })
+
+  it('writes an empty key list for an empty .env, and says how many keys', async () => {
+    const { folder, w } = fresh()
+    writeFileSync(join(folder, '.env'), '# nothing\n')
+    expect(await main(['init', '--from', '.env'], w.deps)).toBe(0)
+    expect(readFileSync(join(folder, 'till.yml'), 'utf8')).toContain('keys:\n  {}\ngen:')
+    expect(w.out.text).toBe(
+      'Wrote till.yml from .env: 0 keys.\nNext: change the references to your stores, then run `till check`.\n',
+    )
+  })
+
+  it('gives a default to a key that is not secret, and counts the secrets', async () => {
+    const { folder, w } = fresh()
+    writeFileSync(join(folder, '.env'), 'PORT=3000\nMODE=on\nSTRIPE_SECRET=abc\n')
+    expect(await main(['init', '--from', '.env', '--vault', 'Dev'], w.deps)).toBe(0)
+    const text = readFileSync(join(folder, 'till.yml'), 'utf8')
+    expect(text).toContain('  PORT:\n    kind: server\n    type: int\n    default: 3000\n')
+    expect(text).toContain('    default: "on"\n')
+    expect(text).toContain('    development: op://Dev/')
+    expect(text).toContain('/stripe_secret\n')
+    expect(text).toContain('    production: aws-sm://')
+    expect(w.out.text).toContain('Wrote till.yml from .env: 3 keys.')
+    expect(w.out.text).toContain(
+      '1 secret now has a reference, not the value from .env. Put each value in the store, then run `till check`.\nThen delete .env: till.yml replaces it.\n',
+    )
+    expect(w.out.text).not.toContain('abc')
+  })
+})
+
+describe('till check, in more detail', () => {
+  it('checks each environment with --all, and prints one JSON list', async () => {
+    const w = world()
+    expect(await main(['check', '--all', '--json'], w.deps)).toBe(0)
+    const reports = JSON.parse(w.out.text) as { environment: string; ok: boolean }[]
+    expect(reports.map(r => r.environment)).toEqual(['development', 'production'])
+    noValueIn(w.out.text)
+  })
+
+  it('gives the problem and the version of each key in the JSON', async () => {
+    const w = world()
+    delete SECRETS['aws-sm://acme/app#stripe']
+    try {
+      expect(await main(['check', '-e', 'production', '--json'], w.deps)).toBe(1)
+      const report = JSON.parse(w.out.text) as {
+        ok: boolean
+        keys: { key: string; status: string; version?: string; problem?: string; source: string }[]
+      }
+      expect(report.ok).toBe(false)
+      const stripe = report.keys.find(k => k.key === 'STRIPE_SECRET_KEY')!
+      expect(stripe.status).toBe('error')
+      expect(stripe.problem).toContain('is not in the store')
+      expect(stripe.version).toBeUndefined()
+      const database = report.keys.find(k => k.key === 'DATABASE_URL')!
+      expect(database).toMatchObject({ source: 'aws-sm', status: 'ok', version: 'v1' })
+      expect(database.problem).toBeUndefined()
+    } finally {
+      SECRETS['aws-sm://acme/app#stripe'] = 'sk_live_51HxQabcdefghijklmnop'
+    }
+  })
+
+  it('prints one line for each key with --verbose', async () => {
+    const w = world()
+    expect(await main(['check', '-e', 'production', '-v'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/✓ +DATABASE_URL +secret +aws-sm/)
+    expect(w.out.text).toContain('4 of 4 keys pass. 0 problems. No value was printed.')
+    noValueIn(w.out.text)
+  })
+
+  it('prints the short line, and the mode of --refs-only', async () => {
+    const w = world()
+    expect(await main(['check', '-e', 'production', '--refs-only'], w.deps)).toBe(0)
+    expect(w.out.text).toContain(' · references only\n')
+    expect(w.out.text).toMatch(/✓ 4 of 4 keys pass · 1 store · 0\.0 s\n/)
+  })
+})

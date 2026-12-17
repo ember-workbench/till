@@ -169,71 +169,83 @@ const yamlText = (value: string) =>
     ? value
     : JSON.stringify(value)
 
+const HEAD_LINES = [
+  '# till.yml: the contract of the env of this app. It holds references to stores, never secret values.',
+  '# Docs: https://ember-workbench.dev/till/guide/manifest.html',
+  'version: 1',
+  '',
+  'environments:',
+  '  development: { local: true }   # literal secrets are permitted only here',
+  '  production: {}',
+  '',
+  'keys:',
+]
+
+const exampleKeyLines = (app: string) => [
+  '  DATABASE_URL:',
+  '    kind: secret',
+  '    type: url',
+  `    development: postgres://localhost/${app}_dev`,
+  `    production: aws-sm://${app}/production#database_url`,
+  '',
+  '  WEB_CONCURRENCY:',
+  '    kind: server',
+  '    type: int',
+  '    default: 2',
+  '',
+]
+
+/** The lines of one key of a .env file. A secret gets references, and the others a default. */
+function envKeyLines(name: string, value: string, app: string, vault: string): string[] {
+  const g = guess(name, value)
+  const lines = [`  ${name}:`, `    kind: ${g.kind}`]
+  if (g.type !== 'string') lines.push(`    type: ${g.type}`)
+  if (g.kind === 'secret')
+    lines.push(
+      `    development: op://${vault}/${app}/${name.toLowerCase()}`,
+      `    production: aws-sm://${app}/production#${name.toLowerCase()}`,
+    )
+  else lines.push(`    default: ${yamlText(value)}`)
+  lines.push('')
+  return lines
+}
+
+/** The key lines of a .env file, and the count of its secrets. */
+function fromEnvFile(
+  deps: Deps,
+  from: string,
+  app: string,
+  vault: string,
+): { lines: string[]; secrets: number } {
+  const file = resolvePath(deps.cwd, from)
+  if (!existsSync(file)) throw new UsageError(`${from} is not found`, 1)
+  const entries = parseDotenv(readFileSync(file, 'utf8'))
+  const lines = entries.flatMap(([name, value]) => envKeyLines(name, value, app, vault))
+  const secrets = entries.filter(([name, value]) => guess(name, value).kind === 'secret').length
+  return { lines: entries.length === 0 ? ['  {}'] : lines, secrets }
+}
+
+function initMessage(text: string, from: string | undefined, secrets: number): string {
+  const wrote = `Wrote ${MANIFEST_NAME}${from ? ` from ${from}: ${plural(text.split('\n    kind:').length - 1, 'key')}` : ''}.\n`
+  if (secrets === 0)
+    return `${wrote}Next: change the references to your stores, then run \`till check\`.\n`
+  return `${wrote}${plural(secrets, 'secret')} now ${secrets === 1 ? 'has' : 'have'} a reference, not the value from ${from}. Put each value in the store, then run \`till check\`.\nThen delete ${from}: till.yml replaces it.\n`
+}
+
 export async function init(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, { flags: ['force'], values: ['from', 'vault'] })
   const path = join(deps.cwd, MANIFEST_NAME)
   if (existsSync(path) && !args.flags.has('force'))
     throw new UsageError(`${MANIFEST_NAME} is there already. Use --force to write over it.`, 1)
   const app = deps.cwd.split(/[\\/]/).pop() || 'app'
-  const opVault = args.values.get('vault') ?? 'Development'
-  const lines = [
-    '# till.yml: the contract of the env of this app. It holds references to stores, never secret values.',
-    '# Docs: https://ember-workbench.dev/till/guide/manifest.html',
-    'version: 1',
-    '',
-    'environments:',
-    '  development: { local: true }   # literal secrets are permitted only here',
-    '  production: {}',
-    '',
-    'keys:',
-  ]
-  let secrets = 0
   const from = args.values.get('from')
-  if (from) {
-    const file = resolvePath(deps.cwd, from)
-    if (!existsSync(file)) throw new UsageError(`${from} is not found`, 1)
-    const entries = parseDotenv(readFileSync(file, 'utf8'))
-    for (const [name, value] of entries) {
-      const g = guess(name, value)
-      lines.push(`  ${name}:`, `    kind: ${g.kind}`)
-      if (g.type !== 'string') lines.push(`    type: ${g.type}`)
-      if (g.kind === 'secret') {
-        secrets++
-        lines.push(`    development: op://${opVault}/${app}/${name.toLowerCase()}`)
-        lines.push(`    production: aws-sm://${app}/production#${name.toLowerCase()}`)
-      } else {
-        lines.push(`    default: ${yamlText(value)}`)
-      }
-      lines.push('')
-    }
-    if (entries.length === 0) lines.push('  {}')
-  } else {
-    lines.push(
-      '  DATABASE_URL:',
-      '    kind: secret',
-      '    type: url',
-      `    development: postgres://localhost/${app}_dev`,
-      `    production: aws-sm://${app}/production#database_url`,
-      '',
-      '  WEB_CONCURRENCY:',
-      '    kind: server',
-      '    type: int',
-      '    default: 2',
-      '',
-    )
-  }
-  lines.push('gen:', '  ts: till.gen.ts', '')
-  const text = lines.join('\n')
+  const keys = from
+    ? fromEnvFile(deps, from, app, args.values.get('vault') ?? 'Development')
+    : { lines: exampleKeyLines(app), secrets: 0 }
+  const text = [...HEAD_LINES, ...keys.lines, 'gen:', '  ts: till.gen.ts', ''].join('\n')
   if (!parseManifest(text).ok)
     throw new Error('till init wrote a manifest that is not valid. This is a bug.')
   writeFileSync(path, text)
-  deps.stdout.write(
-    `Wrote ${MANIFEST_NAME}${from ? ` from ${from}: ${plural(text.split('\n    kind:').length - 1, 'key')}` : ''}.\n`,
-  )
-  if (secrets > 0)
-    deps.stdout.write(
-      `${plural(secrets, 'secret')} now ${secrets === 1 ? 'has' : 'have'} a reference, not the value from ${from}. Put each value in the store, then run \`till check\`.\nThen delete ${from}: till.yml replaces it.\n`,
-    )
-  else deps.stdout.write('Next: change the references to your stores, then run `till check`.\n')
+  deps.stdout.write(initMessage(text, from, keys.secrets))
   return 0
 }

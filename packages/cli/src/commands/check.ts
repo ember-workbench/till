@@ -3,9 +3,53 @@
 import type { ResolveResult } from '@till-ts/core/manifest'
 import { resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Deps } from '../context.js'
+import type { Chosen, Deps } from '../context.js'
 import { chooseEnv, loadManifest, parseArgs, plural, seconds, style } from '../context.js'
 import { header, keyLines, passes, problemOf, sourceLabel, summary } from './report.js'
+
+interface Options {
+  json: boolean
+  refsOnly: boolean
+  verbose: boolean
+}
+
+/** The JSON of one environment. It has no value. */
+function jsonReport(chosen: Chosen, result: ResolveResult) {
+  return {
+    environment: chosen.environment.name,
+    ok: result.ok,
+    keys: result.keys.map(r => ({
+      key: r.key.name,
+      kind: r.key.kind,
+      type: r.key.type,
+      source: sourceLabel(r)[0],
+      status: r.status,
+      ...(r.version ? { version: r.version } : {}),
+      ...(problemOf(r) ? { problem: problemOf(r) } : {}),
+    })),
+  }
+}
+
+function printText(
+  deps: Deps,
+  chosen: Chosen,
+  result: ResolveResult,
+  options: Options,
+  elapsed: number,
+): void {
+  const s = style(deps.stdout, deps.env)
+  const mode = options.refsOnly ? ' · references only' : ''
+  deps.stdout.write(`${header(chosen)}${mode}\n`)
+  if (result.ok && !options.verbose) {
+    const stores = result.stores.length
+    deps.stdout.write(
+      `  ${s.ok} ${result.keys.filter(passes).length} of ${plural(result.keys.length, 'key')} pass · ${plural(stores, 'store')} · ${seconds(elapsed)}\n`,
+    )
+    return
+  }
+  for (const line of keyLines(result, s)) deps.stdout.write(`${line}\n`)
+  deps.stdout.write(`\n${summary(result)} No value was printed.\n`)
+}
 
 export async function check(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
@@ -14,7 +58,11 @@ export async function check(argv: string[], deps: Deps): Promise<number> {
     aliases: { e: 'env', f: 'manifest', v: 'verbose' },
   })
   const loaded = loadManifest(deps, args.values.get('manifest'))
-  const s = style(deps.stdout, deps.env)
+  const options: Options = {
+    json: args.flags.has('json'),
+    refsOnly: args.flags.has('refs-only'),
+    verbose: args.flags.has('verbose'),
+  }
   const envs = args.flags.has('all')
     ? loaded.manifest.environments.map(e => chooseEnv(deps, loaded, e.name))
     : [chooseEnv(deps, loaded, args.values.get('env'))]
@@ -28,39 +76,13 @@ export async function check(argv: string[], deps: Deps): Promise<number> {
       chosen.environment,
       deps.providers,
       chosen.context,
-      { describeOnly: args.flags.has('refs-only') },
+      { describeOnly: options.refsOnly },
     )
-    const elapsed = deps.now() - started
     if (!result.ok) failed = true
-    if (args.flags.has('json')) {
-      json.push({
-        environment: chosen.environment.name,
-        ok: result.ok,
-        keys: result.keys.map(r => ({
-          key: r.key.name,
-          kind: r.key.kind,
-          type: r.key.type,
-          source: sourceLabel(r)[0],
-          status: r.status,
-          ...(r.version ? { version: r.version } : {}),
-          ...(problemOf(r) ? { problem: problemOf(r) } : {}),
-        })),
-      })
-      continue
-    }
-    const mode = args.flags.has('refs-only') ? ' · references only' : ''
-    deps.stdout.write(`${header(chosen)}${mode}\n`)
-    if (result.ok && !args.flags.has('verbose')) {
-      const stores = result.stores.length
-      deps.stdout.write(
-        `  ${s.ok} ${result.keys.filter(passes).length} of ${plural(result.keys.length, 'key')} pass · ${plural(stores, 'store')} · ${seconds(elapsed)}\n`,
-      )
-    } else {
-      for (const line of keyLines(result, s)) deps.stdout.write(`${line}\n`)
-      deps.stdout.write(`\n${summary(result)} No value was printed.\n`)
-    }
+    if (options.json) json.push(jsonReport(chosen, result))
+    else printText(deps, chosen, result, options, deps.now() - started)
   }
-  if (args.flags.has('json'))
+  if (options.json)
     deps.stdout.write(`${JSON.stringify(args.flags.has('all') ? json : json[0], null, 2)}\n`)
   return failed ? 1 : 0
 }
