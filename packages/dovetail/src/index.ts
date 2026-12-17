@@ -204,28 +204,41 @@ export function tillPublishHandler(options: {
     if (request.method !== 'POST') return new Response('method not allowed', { status: 405 })
     if (request.headers.get('authorization') !== `Bearer ${options.token}`)
       return new Response('unauthorized', { status: 401 })
-    let body: { room?: unknown; document?: TillDocument }
-    try {
-      body = (await request.json()) as typeof body
-    } catch {
-      return new Response('bad request', { status: 400 })
-    }
-    const room = typeof body.room === 'string' ? body.room : ''
-    const doc = body.document
-    const config = /^till\/[a-z][a-z0-9_-]*$/.test(room)
-    const notice = /^till\/[a-z][a-z0-9_-]*\/servers$/.test(room)
-    const type = doc?.data?.type
-    if (!((config && type === 'till-config') || (notice && type === 'till-notice')))
-      return new Response('bad request', { status: 400 })
-    if (type === 'till-notice') {
-      try {
-        assertSafe(doc!, new Set())
-      } catch {
-        return new Response('bad request', { status: 400 })
-      }
-    }
-    await options.broadcast(room, doc!)
+    const message = await readMessage(request)
+    if (!message) return new Response('bad request', { status: 400 })
+    await options.broadcast(message.room, message.doc)
     return new Response(null, { status: 204 })
+  }
+}
+
+/** The room and the checked document of a publish request, or `null` for a bad request. */
+async function readMessage(request: Request): Promise<{ room: string; doc: TillDocument } | null> {
+  let body: { room?: unknown; document?: TillDocument }
+  try {
+    body = (await request.json()) as typeof body
+  } catch {
+    return null
+  }
+  const room = typeof body.room === 'string' ? body.room : ''
+  const doc = body.document
+  if (!doc || !roomMatchesType(room, doc.data?.type)) return null
+  if (doc.data.type === 'till-notice' && !isSafe(doc)) return null
+  return { room, doc }
+}
+
+/** A config goes to a config room, and a notice goes to a servers room. */
+function roomMatchesType(room: string, type: string | undefined): boolean {
+  if (type === 'till-config') return /^till\/[a-z][a-z0-9_-]*$/.test(room)
+  if (type === 'till-notice') return /^till\/[a-z][a-z0-9_-]*\/servers$/.test(room)
+  return false
+}
+
+function isSafe(doc: TillDocument): boolean {
+  try {
+    assertSafe(doc, new Set())
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -297,27 +310,18 @@ export function createWatcher(options: WatcherOptions) {
     return result
   }
 
-  async function poll(): Promise<KeyChange[]> {
-    const described = await resolveEnvironment(manifest, environment, providers, context, {
-      describeOnly: true,
-    })
-    const next = new Map<string, string>()
-    for (const r of described.keys) if (r.version) next.set(r.key.name, r.version)
-    const first = versions === undefined
+  function diff(next: Map<string, string>): KeyChange[] {
     const changes: KeyChange[] = []
-    if (!first)
-      for (const [key, version] of next) {
-        const before = versions!.get(key)
-        if (before !== version)
-          changes.push({
-            key,
-            kind: manifest.keys.find(k => k.name === key)!.kind,
-            from: before,
-            to: version,
-          })
-      }
-    versions = next
-    if (first || changes.some(c => c.kind === 'public')) await publishConfig()
+    for (const [key, version] of next) {
+      const before = versions!.get(key)
+      if (before === version) continue
+      const kind = manifest.keys.find(k => k.name === key)!.kind
+      changes.push({ key, kind, from: before, to: version })
+    }
+    return changes
+  }
+
+  async function publishNotices(changes: KeyChange[]): Promise<void> {
     for (const change of changes) {
       const doc = noticeDocument({
         key: change.key,
@@ -329,6 +333,19 @@ export function createWatcher(options: WatcherOptions) {
       assertSafe(doc, publicSet)
       await options.publisher?.publishNotice(environment.name, doc)
     }
+  }
+
+  async function poll(): Promise<KeyChange[]> {
+    const described = await resolveEnvironment(manifest, environment, providers, context, {
+      describeOnly: true,
+    })
+    const next = new Map<string, string>()
+    for (const r of described.keys) if (r.version) next.set(r.key.name, r.version)
+    const first = versions === undefined
+    const changes = first ? [] : diff(next)
+    versions = next
+    if (first || changes.some(c => c.kind === 'public')) await publishConfig()
+    await publishNotices(changes)
     if (changes.length > 0) await options.onChange?.(changes)
     return changes
   }

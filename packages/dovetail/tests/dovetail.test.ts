@@ -281,6 +281,36 @@ describe('the publish handler (server side)', () => {
     expect((await post({ room: 'till/p/servers', document: notice })).status).toBe(400)
   })
 
+  it('refuses a method that is not POST and a body that is not JSON', async () => {
+    const get = new Request('https://x/till/publish', { method: 'GET' })
+    expect((await handler(get)).status).toBe(405)
+    const bad = new Request('https://x/till/publish', {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-token' },
+      body: 'not json',
+    })
+    expect((await handler(bad)).status).toBe(400)
+  })
+
+  it('refuses a config document on a notice room and a room with no document', async () => {
+    const config = configDocument('p', {}, 'v')
+    expect((await post({ room: 'till/p/servers', document: config })).status).toBe(400)
+    expect((await post({ room: 'till/p' })).status).toBe(400)
+    expect((await post({ room: 5, document: config })).status).toBe(400)
+  })
+
+  it('broadcasts a checked notice on the servers room', async () => {
+    const notice = noticeDocument({
+      key: 'A',
+      kind: 'secret',
+      environment: 'p',
+      version: '1',
+      changedAt: 't',
+    })
+    expect((await post({ room: 'till/p/servers', document: notice })).status).toBe(204)
+    expect(broadcasts.at(-1)).toEqual({ room: 'till/p/servers', doc: notice })
+  })
+
   it('parses notices for the servers', () => {
     const notice = noticeDocument({
       key: 'A',
