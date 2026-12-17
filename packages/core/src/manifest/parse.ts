@@ -198,6 +198,15 @@ function readEnvironmentValue(
   return parsed
 }
 
+function readEnvironmentValues(input: KeyInput, sets: EnvironmentSets): Record<string, ValueModel> {
+  const values: Record<string, ValueModel> = {}
+  for (const entry of Object.entries(input.raw)) {
+    const parsed = readEnvironmentValue(input, entry, sets)
+    if (parsed) values[entry[0]] = parsed
+  }
+  return values
+}
+
 /** A secret key has a literal only in a local environment. */
 function checkSecretLiteral(input: KeyInput, field: string, sets: EnvironmentSets): void {
   if (input.kind !== 'secret' || sets.local.has(field)) return
@@ -254,10 +263,7 @@ function readKey(name: string, raw: Raw, sets: EnvironmentSets): KeyModel | null
   if (isText(raw.description)) key.description = raw.description
   const def = readDefault(input, keyType, report)
   if (def !== undefined) key.default = def
-  for (const entry of Object.entries(raw)) {
-    const parsed = readEnvironmentValue(input, entry, sets)
-    if (parsed) key.values_by_env[entry[0]] = parsed
-  }
+  key.values_by_env = readEnvironmentValues(input, sets)
   checkMissingValues(key, input, sets)
   return key
 }

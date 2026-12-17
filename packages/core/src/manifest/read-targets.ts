@@ -23,12 +23,15 @@ const TARGET_FIELDS: Record<TargetType, { required: string[]; optional: string[]
 
 // Targets.
 
-function readTargetOptions(
-  raw: RawMap,
-  type: TargetType,
-  path: string,
-  report: Report,
-): Record<string, string> {
+/** A target of the manifest, with the path of its errors. */
+interface TargetInput {
+  path: string
+  raw: RawMap
+  report: Report
+}
+
+function readTargetOptions(input: TargetInput, type: TargetType): Record<string, string> {
+  const { path, raw, report } = input
   const fields = TARGET_FIELDS[type]
   const known = [...fields.required, ...fields.optional]
   const options: Record<string, string> = {}
@@ -63,12 +66,9 @@ function readTargetToken(raw: Raw | undefined, path: string, report: Report): st
   return raw
 }
 
-function readTargetEnvironments(
-  raw: Raw | undefined,
-  valid: Set<string>,
-  path: string,
-  report: Report,
-): Record<string, string> {
+function readTargetEnvironments(input: TargetInput, valid: Set<string>): Record<string, string> {
+  const { path, report } = input
+  const raw = input.raw.environments
   const map: Record<string, string> = {}
   if (!isMap(raw) || Object.keys(raw).length === 0) {
     report.fail(
@@ -98,8 +98,7 @@ function readTargetKinds(raw: Raw | undefined, path: string, report: Report): Ki
 }
 
 function readTarget(
-  name: string,
-  raw: Raw,
+  [name, raw]: [string, Raw],
   valid: Set<string>,
   report: Report,
 ): TargetModel | null {
@@ -114,9 +113,10 @@ function readTarget(
     report.fail('E040', `${path}.type`, `type must be one of: ${TARGET_TYPES.join(', ')}`)
     return null
   }
-  const options = readTargetOptions(raw, type as TargetType, path, report)
+  const input = { path, raw, report }
+  const options = readTargetOptions(input, type as TargetType)
   const token = readTargetToken(raw.token, path, report)
-  const environments = readTargetEnvironments(raw.environments, valid, path, report)
+  const environments = readTargetEnvironments(input, valid)
   const kinds = readTargetKinds(raw.kinds, path, report)
   if (report.errors.length !== before || token === null) return null
   return { name, type: type as TargetType, token, environments, kinds, options }
@@ -133,8 +133,8 @@ export function readTargets(
     return []
   }
   const targets: TargetModel[] = []
-  for (const [name, value] of Object.entries(raw)) {
-    const target = readTarget(name, value, valid, report)
+  for (const entry of Object.entries(raw)) {
+    const target = readTarget(entry, valid, report)
     if (target) targets.push(target)
   }
   return targets

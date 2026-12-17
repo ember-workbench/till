@@ -52,8 +52,7 @@ export type TillPublicOf<M extends TypedManifest> = {
 function key<K extends Kind>(
   kind: K,
   type: TypeLike<unknown>,
-  def: unknown,
-  options: KeyOptions | undefined,
+  [def, options]: [unknown, KeyOptions | undefined],
 ): KeySpec<K, never> {
   const spec = toTypeSpec(type)
   // An enum default is the raw value: the type turns it into the instance.
@@ -76,7 +75,7 @@ export function secret<T, const O extends KeyOptions | undefined = undefined>(
   def?: undefined,
   options?: O,
 ): KeySpec<'secret', Value<T, O>> {
-  return key('secret', type, def, options)
+  return key('secret', type, [def, options])
 }
 
 /** A `server` key: server processes only, but not a secret. */
@@ -85,7 +84,7 @@ export function server<T, const O extends KeyOptions | undefined = undefined>(
   def?: T | string,
   options?: O,
 ): KeySpec<'server', Value<T, O>> {
-  return key('server', type, def, options)
+  return key('server', type, [def, options])
 }
 
 /** A `public` key: it can go to the browser. */
@@ -94,7 +93,7 @@ export function publicKey<T, const O extends KeyOptions | undefined = undefined>
   def?: T | string,
   options?: O,
 ): KeySpec<'public', Value<T, O>> {
-  return key('public', type, def, options)
+  return key('public', type, [def, options])
 }
 
 export function defineManifest<const S extends KeySpecs>(keys: S): TypedManifest<S> {
