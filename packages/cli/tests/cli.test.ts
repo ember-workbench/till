@@ -600,7 +600,10 @@ describe('till get, in more detail', () => {
     const w = world()
     w.aws.provider.describe = async (refs: Reference[]) =>
       new Map(
-        refs.map(r => [r.raw, { ok: false as const, error: storeError('denied', 'no access') }]),
+        refs.map(r => [
+          r.raw,
+          { ok: false as const, error: storeError('access_denied', 'no access') },
+        ]),
       )
     expect(await main(['get', 'DATABASE_URL', '-e', 'production'], w.deps)).toBe(1)
     expect(w.out.text).toMatch(/version +no access/)
