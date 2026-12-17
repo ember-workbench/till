@@ -16,3 +16,7 @@ writes to a store; only `public` keys reach the browser or Dovetail. Each change
 the rule it touches.
 
 Write the docs, the site and the messages in ASD-STE100 (Simplified Technical English).
+
+## Skillsaw
+
+When working in this repository, use the Skillsaw skills that apply to your task.
