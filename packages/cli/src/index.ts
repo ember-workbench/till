@@ -50,8 +50,8 @@ Common options: -e, --env ENV (or TILL_ENV), -f, --manifest PATH (or TILL_MANIFE
 Till prints no value. Docs: https://ember-workbench.dev/till/guide/
 `
 
-export async function main(argv: string[], deps: Deps = defaultDeps()): Promise<number> {
-  const [command, ...rest] = argv
+/** The commands that need no manifest: help and version. It gives the exit code, or `undefined`. */
+function builtin(command: string | undefined, deps: Deps): number | undefined {
   if (!command || command === 'help' || command === '--help' || command === '-h') {
     deps.stdout.write(HELP)
     return command ? 0 : 2
@@ -60,7 +60,25 @@ export async function main(argv: string[], deps: Deps = defaultDeps()): Promise<
     deps.stdout.write(`${VERSION}\n`)
     return 0
   }
-  const handler = COMMANDS[command]
+  return undefined
+}
+
+/** Prints an error of a command, and gives its exit code. */
+function failure(command: string, error: unknown, deps: Deps): number {
+  if (error instanceof UsageError) {
+    deps.stderr.write(`till ${command}: ${error.message}\n`)
+    return error.code
+  }
+  // A store or a target error: the name and the message, which never hold a value.
+  deps.stderr.write(`till ${command}: ${(error as Error).name}: ${(error as Error).message}\n`)
+  return 1
+}
+
+export async function main(argv: string[], deps: Deps = defaultDeps()): Promise<number> {
+  const [command, ...rest] = argv
+  const done = builtin(command, deps)
+  if (done !== undefined) return done
+  const handler = COMMANDS[command!]
   if (!handler) {
     deps.stderr.write(`till: unknown command "${command}". Run \`till help\`.\n`)
     return 2
@@ -68,12 +86,6 @@ export async function main(argv: string[], deps: Deps = defaultDeps()): Promise<
   try {
     return await handler(rest, deps)
   } catch (error) {
-    if (error instanceof UsageError) {
-      deps.stderr.write(`till ${command}: ${error.message}\n`)
-      return error.code
-    }
-    // A store or a target error: the name and the message, which never hold a value.
-    deps.stderr.write(`till ${command}: ${(error as Error).name}: ${(error as Error).message}\n`)
-    return 1
+    return failure(command!, error, deps)
   }
 }

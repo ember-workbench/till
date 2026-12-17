@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Provider, Reference } from '@till-ts/core'
 import { storeError } from '@till-ts/core'
 
+import { eventReply } from '../src/commands/watch.js'
 import type { Deps } from '../src/index.js'
 import { HELP, main, markerName, parseDotenv, planSync, redactor } from '../src/index.js'
 
@@ -804,5 +805,419 @@ describe('till check, in more detail', () => {
     expect(await main(['check', '-e', 'production', '--refs-only'], w.deps)).toBe(0)
     expect(w.out.text).toContain(' · references only\n')
     expect(w.out.text).toMatch(/✓ 4 of 4 keys pass · 1 store · 0\.0 s\n/)
+  })
+})
+
+describe('till sync, in more detail', () => {
+  const heroku = 'https://api.heroku.com/apps/acme-prod/config-vars'
+  const record = (keys: Record<string, string>) => JSON.stringify({ v: 1, env: 'production', keys })
+  const current = {
+    DATABASE_URL: 'v1',
+    STRIPE_SECRET_KEY: 'v1',
+    WEB_CONCURRENCY: 'v1',
+    CHECKOUT_MODE: 'v1',
+  }
+
+  it('needs a target, and names the targets of the manifest', async () => {
+    const w = world()
+    expect(await main(['sync'], w.deps)).toBe(2)
+    expect(w.err.text).toContain('till sync needs a target: heroku, fly')
+  })
+
+  it('fails for a target that the manifest does not have', async () => {
+    const w = world()
+    expect(await main(['sync', 'nope'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('nope is not a target of the manifest')
+  })
+
+  it('fails for an environment that the target does not map', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk' })
+    expect(await main(['sync', 'heroku', '-e', 'development'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('heroku has no mapping for development')
+  })
+
+  it('syncs each mapped environment when there is no --env', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk' }, { [`GET ${heroku}`]: {} })
+    expect(await main(['sync', 'heroku', '--plan'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('till sync heroku · production → acme-prod · plan only')
+  })
+
+  it('shows a key whose version changed, and counts the keys', async () => {
+    const vars = { ...current, TILL_SYNC: record({ ...current, DATABASE_URL: 'v0' }) }
+    const w = world({ HEROKU_API_KEY: 'hk' }, { [`GET ${heroku}`]: vars })
+    expect(await main(['sync', 'heroku', '-e', 'production', '--plan'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/~ {2}DATABASE_URL +secret {2}version changed/)
+    expect(w.out.text).toMatch(/= {2}STRIPE_SECRET_KEY +secret\n/)
+    expect(w.out.text).toContain('1 to write, 3 the same. Plan only: nothing was written.')
+  })
+
+  it('removes a key that sync wrote and the manifest dropped, with --prune', async () => {
+    const vars = { ...current, OLD: 'x', TILL_SYNC: record({ ...current, OLD: 'v1' }) }
+    let patched: Record<string, string | null> = {}
+    const routes = {
+      [`GET ${heroku}`]: vars,
+      [`PATCH ${heroku}`]: (body: Record<string, string | null>) => {
+        patched = body
+        return {}
+      },
+    }
+    const w = world({ HEROKU_API_KEY: 'hk' }, routes)
+    expect(await main(['sync', 'heroku', '-e', 'production', '--prune'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/- {2}OLD +not in the manifest/)
+    expect(patched.OLD).toBeNull()
+    expect(w.out.text).toContain(
+      'wrote 0 keys and the TILL_SYNC record, removed 1. No value was printed.',
+    )
+    expect(w.out.text).toContain('Heroku restarts the dynos of the app with the new values.')
+  })
+
+  it('warns that --prune removes nothing on a target with no record', async () => {
+    const routes = {
+      'POST https://api.fly.io/graphql': () => ({ data: { app: { secrets: [] } } }),
+    }
+    const w = world({ FLY_API_TOKEN: 'fly' }, routes)
+    expect(await main(['sync', 'fly', '-e', 'production', '--plan', '--prune'], w.deps)).toBe(0)
+    expect(w.out.text).toContain(
+      '! this target cannot give back the record of the last sync, so --prune removes nothing',
+    )
+  })
+})
+
+describe('till watch', () => {
+  const live = (extra = '') =>
+    `${MANIFEST}live:\n  publish: dovetail-server\n  url: https://live.example/dovetail\n  token: env:LIVE_TOKEN\n${extra}`
+  const HEADER = 'versions only, no secret value is read\n'
+
+  it('needs a live section, or --dry-run', async () => {
+    const w = world()
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('till.yml has no live section')
+  })
+
+  it('reads the versions once with --dry-run, and sends nothing', async () => {
+    const w = world()
+    expect(await main(['watch', '-e', 'production', '--once', '--dry-run'], w.deps)).toBe(0)
+    expect(w.out.text).toBe(
+      `till watch · production · dry run · ${HEADER}  ✓ 4 versions read. Public config sent.\n`,
+    )
+    expect(w.fetched).toHaveLength(0)
+  })
+
+  it('reads the versions once and sends the public config', async () => {
+    writeManifest(live())
+    const w = world({ LIVE_TOKEN: 'tok' })
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(0)
+    expect(w.out.text).toContain(
+      `till watch · production · dovetail-server https://live.example/dovetail · ${HEADER}`,
+    )
+    expect(w.fetched.map(f => `${f.method} ${f.url}`)).toEqual([
+      'POST https://live.example/dovetail/till/publish',
+    ])
+    noValueIn(JSON.stringify(w.fetched))
+  })
+
+  it('needs the token env var of the live section', async () => {
+    writeManifest(live())
+    const w = world()
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('live.token: the env var LIVE_TOKEN is not set')
+  })
+
+  it('prints a change, and syncs the targets of sync_on_change, at each interval', async () => {
+    writeManifest(live('  sync_on_change: [heroku]\n'))
+    const heroku = 'https://api.heroku.com/apps/acme-prod/config-vars'
+    const w = world(
+      { LIVE_TOKEN: 'tok', HEROKU_API_KEY: 'hk' },
+      { [`GET ${heroku}`]: {}, [`PATCH ${heroku}`]: {} },
+    )
+    let sleeps = 0
+    w.deps.sleep = async () => {
+      sleeps++
+      if (sleeps === 1) w.aws.versions['aws-sm://acme/app#database'] = 'v2'
+      else throw new Error('stop')
+    }
+    expect(await main(['watch', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('till watch: Error: stop')
+    expect(w.out.text).toContain('✓ DATABASE_URL (secret) v1 → v2')
+    expect(w.out.text).toContain('till sync heroku · production → acme-prod')
+    expect(w.fetched.some(f => f.method === 'PATCH')).toBe(true)
+    noValueIn(w.all())
+  })
+
+  it('prints the error of a poll, and goes on', async () => {
+    writeManifest(live())
+    const w = world({ LIVE_TOKEN: 'tok' })
+    w.deps.fetch = (async () => new Response('', { status: 500 })) as typeof fetch
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(0)
+    expect(w.err.text).toMatch(/✗ \w+Error: .*500/)
+    expect(w.out.text).toContain('versions read')
+  })
+})
+
+describe('the answer to a store event', () => {
+  it('answers a validation event of Event Grid with its code', () => {
+    const body = JSON.stringify([
+      {
+        eventType: 'Microsoft.EventGrid.SubscriptionValidationEvent',
+        data: { validationCode: 'abc123' },
+      },
+    ])
+    expect(eventReply(body)).toEqual({
+      status: 200,
+      json: JSON.stringify({ validationResponse: 'abc123' }),
+    })
+  })
+
+  it('answers 204 for another event, for an empty body and for text that is not JSON', () => {
+    expect(eventReply(JSON.stringify([{ eventType: 'Other' }]))).toEqual({ status: 204 })
+    expect(eventReply('')).toEqual({ status: 204 })
+    expect(eventReply('not json')).toEqual({ status: 204 })
+    expect(eventReply('{}')).toEqual({ status: 204 })
+  })
+})
+
+describe('till, the exit and the errors', () => {
+  it('prints the version with -V and with version', async () => {
+    for (const flag of ['-V', 'version']) {
+      const w = world()
+      expect(await main([flag], w.deps)).toBe(0)
+      expect(w.out.text).toMatch(/^\d+\.\d+\.\d+\S*\n$/)
+    }
+  })
+
+  it('prints the help and exits with 2 when there is no command', async () => {
+    const w = world()
+    expect(await main([], w.deps)).toBe(2)
+    expect(w.out.text).toBe(HELP)
+  })
+
+  it('prints the help with --help and -h', async () => {
+    for (const flag of ['--help', '-h']) {
+      const w = world()
+      expect(await main([flag], w.deps)).toBe(0)
+      expect(w.out.text).toBe(HELP)
+    }
+  })
+
+  it('prints the name and the message of an error that is not a usage error', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk' })
+    w.deps.fetch = (async () => new Response('', { status: 500 })) as typeof fetch
+    expect(await main(['sync', 'heroku', '-e', 'production'], w.deps)).toBe(1)
+    expect(w.err.text).toBe(
+      'till sync: TargetError: Heroku: read config vars: the API answered 500\n',
+    )
+  })
+})
+
+describe('till run, in more detail', () => {
+  it('prints nothing of its own with --quiet', async () => {
+    const w = world()
+    expect(await main(['run', '-e', 'production', '--quiet', '--', 'node'], w.deps)).toBe(0)
+    expect(w.err.text).toBe('')
+    expect(w.spawned).toHaveLength(1)
+  })
+
+  it('masks the secrets when CI is true, unless --no-redact', async () => {
+    const ci = world({ CI: 'true' })
+    expect(await main(['run', '-e', 'production', '--', 'node'], ci.deps)).toBe(0)
+    await new Promise(r => setTimeout(r, 10))
+    expect(ci.out.text).toContain('[till:DATABASE_URL]')
+    const open = world({ CI: 'true' })
+    expect(await main(['run', '-e', 'production', '--no-redact', '--', 'node'], open.deps)).toBe(0)
+    await new Promise(r => setTimeout(r, 10))
+    expect(open.out.text).toBe('')
+    expect(open.err.text).not.toContain('postgres://')
+  })
+
+  it('names each source with its count, literal and default first', async () => {
+    writeManifest(`version: 1
+environments:
+  development:
+    local: true
+keys:
+  A_LITERAL:
+    kind: server
+    development: literal:one
+  A_DEFAULT:
+    kind: server
+    default: two
+  OP_KEY:
+    kind: secret
+    development: op://Dev/App/key
+  VAULT_KEY:
+    kind: secret
+    development: vault://secret/app#key
+  GCP_KEY:
+    kind: secret
+    development: gcp-sm://proj/key
+  AZURE_KEY:
+    kind: secret
+    development: azure-kv://myvault/key
+  AWS_KEY:
+    kind: secret
+    development: aws-sm://acme/app#web
+`)
+    const w = world()
+    const any = (scheme: Provider['scheme']): Provider => ({
+      scheme,
+      name: scheme,
+      async resolve(refs: Reference[]) {
+        return new Map(
+          refs.map(r => [r.raw, { ok: true as const, value: 'a-value', version: 'v1' }]),
+        )
+      },
+      async describe(refs: Reference[]) {
+        return new Map(refs.map(r => [r.raw, { ok: true as const, version: 'v1' }]))
+      },
+    })
+    w.deps.providers = {
+      ...w.deps.providers,
+      op: any('op'),
+      'aws-sm': any('aws-sm'),
+      vault: any('vault'),
+      'gcp-sm': any('gcp-sm'),
+      'azure-kv': any('azure-kv'),
+    }
+    expect(await main(['run', '-e', 'development', '--', 'node'], w.deps)).toBe(0)
+    const lines = w.err.text.split('\n')
+    const start = lines.findIndex(l => l.includes('literal'))
+    expect(lines.slice(start, start + 7).map(l => l.replace(/^ +✓ +/, ''))).toEqual([
+      'literal                    1 key',
+      'default                    1 key',
+      '1Password · Dev            1 key',
+      'Vault · secret             1 key',
+      'GCP Secret Manager · proj  1 key',
+      'Azure Key Vault · myvault  1 key',
+      'AWS Secrets Manager        1 key',
+    ])
+  })
+})
+
+describe('till run --watch', () => {
+  type Child = EventEmitter & {
+    stdout: PassThrough
+    stderr: PassThrough
+    kill: (signal?: string) => void
+  }
+
+  /** Children that stay alive until they are killed. A hook (shell: true) ends at once. */
+  function livingChildren(w: ReturnType<typeof world>) {
+    const children: Child[] = []
+    w.deps.spawn = ((_command: string, _args: string[], options: { shell?: boolean | string }) => {
+      const child = new EventEmitter() as Child
+      child.stdout = new PassThrough()
+      child.stderr = new PassThrough()
+      child.kill = signal => void queueMicrotask(() => child.emit('exit', null, signal ?? null))
+      children.push(child)
+      w.spawned.push({ command: _command, args: _args, env: {} })
+      if (options.shell === true) setTimeout(() => child.emit('exit', 0, null), 1)
+      return child
+    }) as unknown as Deps['spawn']
+    return children
+  }
+
+  /** A sleep that does `step` for the nth call, and gives a macrotask to the children. */
+  function sleeps(w: ReturnType<typeof world>, step: (n: number, ms: number) => void) {
+    const times: number[] = []
+    w.deps.sleep = async ms => {
+      times.push(ms)
+      await new Promise(resolve => setTimeout(resolve, 1))
+      step(times.length, ms)
+    }
+    return times
+  }
+
+  const changeDatabase = (w: ReturnType<typeof world>) => {
+    w.aws.versions['aws-sm://acme/app#database'] = 'v2'
+  }
+
+  it('restarts the command after a random delay when a version changes', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const times = sleeps(w, n => {
+      if (n === 1) changeDatabase(w)
+      if (n === 3) children[1]!.emit('exit', 0, null)
+    })
+    expect(await main(['run', '-e', 'production', '--watch', '--', 'node', 'app.js'], w.deps)).toBe(
+      0,
+    )
+    expect(times).toEqual([60_000, 15_000, 60_000])
+    expect(w.spawned.map(s => s.command)).toEqual(['node', 'node'])
+    expect(w.err.text).toContain('Till: DATABASE_URL changed. Restart node in 15.0 s.')
+  })
+
+  it('uses --interval and --restart-delay', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const times = sleeps(w, n => {
+      if (n === 1) changeDatabase(w)
+      if (n === 3) children[1]!.emit('exit', 0, null)
+    })
+    const argv = ['run', '-e', 'production', '--watch', '--interval', '5s', '--restart-delay', '2s']
+    expect(await main([...argv, '--', 'node'], w.deps)).toBe(0)
+    expect(times).toEqual([5000, 1000, 5000])
+  })
+
+  it('runs the --on-change command and keeps the process', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    sleeps(w, n => {
+      if (n === 1) changeDatabase(w)
+      if (n === 2) children[0]!.emit('exit', 0, null)
+    })
+    const argv = ['run', '-e', 'production', '--watch', '--on-change', 'touch reload', '--', 'node']
+    expect(await main(argv, w.deps)).toBe(0)
+    expect(w.spawned.map(s => s.command)).toEqual(['node', 'touch reload'])
+    expect(w.err.text).toContain('Till: DATABASE_URL changed. Run touch reload.')
+  })
+
+  it('keeps the old values when the new values do not pass', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    sleeps(w, n => {
+      if (n === 1) {
+        changeDatabase(w)
+        delete SECRETS['aws-sm://acme/app#stripe']
+      }
+      if (n === 2) children[0]!.emit('exit', 0, null)
+    })
+    try {
+      expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
+    } finally {
+      SECRETS['aws-sm://acme/app#stripe'] = 'sk_live_51HxQabcdefghijklmnop'
+    }
+    expect(w.spawned).toHaveLength(1)
+    expect(w.err.text).toContain(
+      'Till: DATABASE_URL changed, but 3 of 4 keys pass. 1 problem. The command keeps the old values.',
+    )
+  })
+
+  it('does nothing when no version changes', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const times = sleeps(w, n => {
+      if (n === 2) children[0]!.emit('exit', 0, null)
+    })
+    expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
+    expect(times).toEqual([60_000, 60_000])
+    expect(w.spawned).toHaveLength(1)
+  })
+
+  it('ends with the exit code of the command, or 128 plus the signal', async () => {
+    const codes: [number | null, string | null, number][] = [
+      [3, null, 3],
+      [null, 'SIGTERM', 143],
+      [null, 'SIGINT', 130],
+      [null, 'SIGUSR2', 129],
+      [null, null, 1],
+    ]
+    for (const [code, signal, expected] of codes) {
+      const w = world()
+      const children = livingChildren(w)
+      const started = main(['run', '-e', 'production', '--', 'node'], w.deps)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      children[0]!.emit('exit', code, signal)
+      expect(await started).toBe(expected)
+    }
   })
 })

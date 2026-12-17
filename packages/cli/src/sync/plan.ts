@@ -22,6 +22,46 @@ export async function markerName(record: SyncRecord): Promise<string> {
   return `${MARKER_PREFIX}${(await shortHash(JSON.stringify(record), 16)).toUpperCase()}`
 }
 
+/** The plan for a target that gives the record back: the record says what sync wrote. */
+function planFromRecord(
+  plan: SyncPlan,
+  desired: DesiredValue[],
+  state: TargetState,
+  prune: boolean,
+): void {
+  const old = state.record?.keys ?? {}
+  for (const d of desired) {
+    if (!state.names.has(d.key) || !(d.key in old)) plan.add.push(d)
+    else if (old[d.key] !== d.version) plan.change.push({ ...d, from: old[d.key]! })
+    else plan.same.push(d)
+  }
+  // Only the keys that sync wrote (they are in the record) can be removed.
+  if (prune) {
+    const wanted = new Set(desired.map(d => d.key))
+    plan.remove = Object.keys(old).filter(k => !wanted.has(k) && state.names.has(k))
+  }
+}
+
+/** The plan for a target that cannot give the record back: a marker name stands for it. */
+async function planFromMarker(
+  plan: SyncPlan,
+  desired: DesiredValue[],
+  state: TargetState,
+  prune: boolean,
+): Promise<void> {
+  const marker = await markerName(plan.record)
+  const oldMarkers = [...state.names].filter(n => n.startsWith(MARKER_PREFIX) && n !== marker)
+  if (state.names.has(marker)) plan.same.push(...desired)
+  else {
+    for (const d of desired)
+      (state.names.has(d.key) ? plan.change : plan.add).push({ ...d, from: '?' } as never)
+    plan.marker = { add: marker, remove: oldMarkers }
+  }
+  if (prune)
+    plan.note =
+      'this target cannot give back the record of the last sync, so --prune removes nothing'
+}
+
 export async function planSync(
   environment: string,
   desired: DesiredValue[],
@@ -41,32 +81,8 @@ export async function planSync(
     record,
     marker: { remove: [] },
   }
-  const wanted = new Set(desired.map(d => d.key))
-
-  if (options.readsRecord) {
-    const old = state.record?.keys ?? {}
-    for (const d of desired) {
-      if (!state.names.has(d.key) || !(d.key in old)) plan.add.push(d)
-      else if (old[d.key] !== d.version) plan.change.push({ ...d, from: old[d.key]! })
-      else plan.same.push(d)
-    }
-    // Only the keys that sync wrote (they are in the record) can be removed.
-    if (options.prune)
-      plan.remove = Object.keys(old).filter(k => !wanted.has(k) && state.names.has(k))
-    return plan
-  }
-
-  const marker = await markerName(record)
-  const oldMarkers = [...state.names].filter(n => n.startsWith(MARKER_PREFIX) && n !== marker)
-  if (state.names.has(marker)) plan.same.push(...desired)
-  else {
-    for (const d of desired)
-      (state.names.has(d.key) ? plan.change : plan.add).push({ ...d, from: '?' } as never)
-    plan.marker = { add: marker, remove: oldMarkers }
-  }
-  if (options.prune)
-    plan.note =
-      'this target cannot give back the record of the last sync, so --prune removes nothing'
+  if (options.readsRecord) planFromRecord(plan, desired, state, options.prune)
+  else await planFromMarker(plan, desired, state, options.prune)
   return plan
 }
 

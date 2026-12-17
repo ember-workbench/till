@@ -1,6 +1,7 @@
 // The lines that `till check` and `till run` print for the keys of an environment. They name
 // keys, kinds, stores and references. They never print a value, except the default of a key
 // that is not secret, which is in till.yml already.
+import type { Reference } from '@till-ts/core'
 import { STORE_NAMES, shortReference } from '@till-ts/core'
 import type { KeyResult, ResolveResult } from '@till-ts/core/manifest'
 
@@ -73,21 +74,37 @@ export function summary(result: ResolveResult): string {
   return `${good} of ${plural(result.keys.length, 'key')} pass. ${plural(bad, 'problem')}.`
 }
 
+/** The place inside a store that the group shows: the vault, the mount or the project. */
+function placeOf(ref: Reference): string | undefined {
+  switch (ref.scheme) {
+    case 'op':
+    case 'azure-kv':
+      return ref.vault
+    case 'vault':
+      return ref.mount
+    case 'gcp-sm':
+      return ref.project
+    default:
+      return undefined
+  }
+}
+
+/** The name of the group of a key, or `undefined` for a key with no value. */
+function groupLabel(source: KeyResult['source']): string | undefined {
+  if (source.type === 'none') return undefined
+  if (source.type !== 'reference') return source.type
+  const place = placeOf(source.reference)
+  return STORE_NAMES[source.reference.scheme] + (place ? ` · ${place}` : '')
+}
+
+const groupOrder = (label: string) => (label === 'literal' ? 0 : label === 'default' ? 1 : 2)
+
 /** The source groups of `till run`: literal, default, and each store with its places. */
 export function sourceGroups(result: ResolveResult): [string, number][] {
   const groups = new Map<string, number>()
   for (const r of result.keys) {
-    if (r.source.type === 'none') continue
-    let label: string = r.source.type
-    if (r.source.type === 'reference') {
-      const ref = r.source.reference
-      label = STORE_NAMES[ref.scheme]
-      if (ref.scheme === 'op') label += ` · ${ref.vault}`
-      if (ref.scheme === 'vault' || ref.scheme === 'gcp-sm' || ref.scheme === 'azure-kv')
-        label += ` · ${ref.scheme === 'vault' ? ref.mount : ref.scheme === 'gcp-sm' ? ref.project : ref.vault}`
-    }
-    groups.set(label, (groups.get(label) ?? 0) + 1)
+    const label = groupLabel(r.source)
+    if (label !== undefined) groups.set(label, (groups.get(label) ?? 0) + 1)
   }
-  const order = (label: string) => (label === 'literal' ? 0 : label === 'default' ? 1 : 2)
-  return [...groups.entries()].sort((a, b) => order(a[0]) - order(b[0]))
+  return [...groups.entries()].sort((a, b) => groupOrder(a[0]) - groupOrder(b[0]))
 }
