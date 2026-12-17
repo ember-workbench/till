@@ -342,9 +342,9 @@ describe('load() errors and refresh', () => {
     const aws = prodStore()
     const describe = aws.provider.describe.bind(aws.provider)
     let failures = 1
-    aws.provider.describe = async refs => {
+    aws.provider.describe = async (refs, context) => {
       if (failures-- > 0) throw new Error('no answer')
-      return describe(refs)
+      return describe(refs, context)
     }
     const env = await load(manifest, {
       env: 'production',
