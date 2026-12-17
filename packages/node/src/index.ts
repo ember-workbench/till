@@ -149,52 +149,65 @@ async function installedProviders(
   return providers
 }
 
-/**
- * Loads the typed env. It throws {@link TillMissingKeysError} if a key is missing or has a bad
- * type, and {@link TillStoreError} if a store cannot give a value. Neither shows a value.
- */
-export async function load<M extends TypedManifest>(
-  manifest: M,
-  options: LoadOptions = {},
-): Promise<TillEnv<M>> {
-  const source = options.source ?? process.env
-  const path = findManifest(
-    options.cwd ?? process.cwd(),
-    options.manifestPath ?? source.TILL_MANIFEST,
-  )
-  const mode = options.mode ?? 'auto'
-  const useStores =
-    mode === 'stores' ||
-    (mode === 'auto' && source.TILL_RUN !== '1' && path !== undefined && existsSync(path))
+interface Reading {
+  raw: Record<string, string | undefined>
+  versions: Map<string, string | undefined>
+}
 
-  const listeners = new Set<(changes: KeyChange[]) => void>()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let closed = false
-  let environment: string
-  let read: (keys?: string[]) => Promise<{
-    raw: Record<string, string | undefined>
-    versions: Map<string, string | undefined>
-  }>
-  let versionsOnly: (() => Promise<Map<string, string | undefined>>) | undefined
+/** How `load` reads the keys, and the environment that it reads. */
+interface Source {
+  environment: string
+  useStores: boolean
+  read: (keys?: string[]) => Promise<Reading>
+  versionsOnly: (() => Promise<Map<string, string | undefined>>) | undefined
+}
 
-  if (useStores) {
-    if (!path || !existsSync(path))
-      throw new Error(
-        `Till: no till.yml found. Give manifestPath, or run the app under \`till run\`.`,
-      )
-    const parsed = parseManifest(readFileSync(path, 'utf8'))
-    if (!parsed.ok)
-      throw new Error(
-        `Till: ${path} is not valid:\n${parsed.errors.map(e => `  ${e.code}  ${e.path ? `${e.path}: ` : ''}${e.message}`).join('\n')}`,
-      )
-    const model = parsed.manifest
-    const chosen = chooseEnvironment(model, options.env, source.TILL_ENV)
-    if (!chosen.ok) throw new Error(`Till: ${chosen.error}`)
-    const env = chosen.environment
-    environment = env.name
-    const context = contextFor(env, source)
-    const providers = options.providers ?? (await installedProviders(model, env))
-    read = async keys => {
+/** The live parts of a loaded env that `refresh`, the controls and the watch share. */
+interface Session {
+  manifest: TypedManifest
+  state: State
+  source: Source
+  hint: string
+  versions: Map<string, string | undefined>
+  listeners: Set<(changes: KeyChange[]) => void>
+  timer?: ReturnType<typeof setTimeout>
+  closed: boolean
+}
+
+/** Reads and checks till.yml, and gives the model and the chosen environment. */
+function openManifest(
+  path: string | undefined,
+  options: LoadOptions,
+  source: Record<string, string | undefined>,
+): { model: ManifestModel; env: EnvironmentModel } {
+  if (!path || !existsSync(path))
+    throw new Error(
+      `Till: no till.yml found. Give manifestPath, or run the app under \`till run\`.`,
+    )
+  const parsed = parseManifest(readFileSync(path, 'utf8'))
+  if (!parsed.ok)
+    throw new Error(
+      `Till: ${path} is not valid:\n${parsed.errors.map(e => `  ${e.code}  ${e.path ? `${e.path}: ` : ''}${e.message}`).join('\n')}`,
+    )
+  const chosen = chooseEnvironment(parsed.manifest, options.env, source.TILL_ENV)
+  if (!chosen.ok) throw new Error(`Till: ${chosen.error}`)
+  return { model: parsed.manifest, env: chosen.environment }
+}
+
+/** The reader of the stores for one environment. */
+async function storeSource(
+  path: string | undefined,
+  options: LoadOptions,
+  source: Record<string, string | undefined>,
+): Promise<Source> {
+  const { model, env } = openManifest(path, options, source)
+  const environment = env.name
+  const context = contextFor(env, source)
+  const providers = options.providers ?? (await installedProviders(model, env))
+  return {
+    environment,
+    useStores: true,
+    read: async keys => {
       const result = await resolveEnvironment(model, env, providers, context, keys ? { keys } : {})
       const problems = result.keys
         .filter(k => k.status === 'error')
@@ -204,27 +217,152 @@ export async function load<M extends TypedManifest>(
         raw: result.envVars,
         versions: new Map(result.keys.map(k => [k.key.name, k.version])),
       }
-    }
-    versionsOnly = async () => {
+    },
+    versionsOnly: async () => {
       const result = await resolveEnvironment(model, env, providers, context, {
         describeOnly: true,
       })
       return new Map(result.keys.map(k => [k.key.name, k.version]))
-    }
-  } else {
-    environment = options.env ?? source.TILL_ENV ?? firstLocal(path) ?? 'development'
-    read = async () => ({ raw: { ...source }, versions: new Map() })
+    },
   }
+}
 
+/** The reader of the env vars, as under `till run`. */
+function envSource(
+  path: string | undefined,
+  options: LoadOptions,
+  source: Record<string, string | undefined>,
+): Source {
+  return {
+    environment: options.env ?? source.TILL_ENV ?? firstLocal(path) ?? 'development',
+    useStores: false,
+    read: async () => ({ raw: { ...source }, versions: new Map() }),
+    versionsOnly: undefined,
+  }
+}
+
+// A value raw again, for a partial read: the typed values of the keys that were not read.
+const rawOf = (s: State): Record<string, string> => {
+  const out: Record<string, string> = {}
+  for (const name of s.manifest.names) {
+    const value = s.values[name]
+    if (value === undefined) continue
+    const json = s.manifest.keys[name]!.type.toJson(value)
+    out[name] = typeof json === 'string' ? json : JSON.stringify(json)
+  }
+  return out
+}
+
+/** Whether a key has a new version (stores) or a new value (env vars). */
+function hasChanged(
+  session: Session,
+  key: string,
+  fresh: Record<string, unknown>,
+  next: Reading,
+): boolean {
+  if (session.source.useStores) return next.versions.get(key) !== session.versions.get(key)
+  return !same(fresh[key], session.state.values[key])
+}
+
+/** Reads the keys again, keeps the changed values and calls the listeners. */
+async function refreshSession(session: Session, keys?: string[]): Promise<KeyChange[]> {
+  const { manifest, state, source, versions } = session
+  const wanted = keys?.filter(k => manifest.keys[k]) ?? [...manifest.names]
+  if (wanted.length === 0) return []
+  const next = await source.read(source.useStores ? wanted : undefined)
+  const fresh = checkEnv(
+    manifest,
+    { ...rawOf(state), ...next.raw },
+    { environment: source.environment, hint: session.hint },
+  ) as Record<string, unknown>
+  const changes: KeyChange[] = []
+  for (const key of wanted) {
+    if (!hasChanged(session, key, fresh, next)) continue
+    state.values[key] = fresh[key]
+    changes.push({ key, kind: manifest.keys[key]!.kind, version: next.versions.get(key) })
+  }
+  for (const [key, version] of next.versions) versions.set(key, version)
+  if (changes.length > 0) for (const listener of session.listeners) listener(changes)
+  return changes
+}
+
+/** Whether a notice is for this environment, names a key of the manifest and has a new version. */
+function isNewNotice(session: Session, notice: ReturnType<typeof parseNotice>): boolean {
+  if (!notice || notice.environment !== session.source.environment) return false
+  if (!session.manifest.keys[notice.key]) return false
+  return !(session.source.useStores && session.versions.get(notice.key) === notice.version)
+}
+
+function controlsOf(session: Session): TillControls {
+  return {
+    environment: session.source.environment,
+    source: session.source.useStores ? 'stores' : 'env',
+    on(_event, listener) {
+      session.listeners.add(listener)
+      return () => session.listeners.delete(listener)
+    },
+    refresh: keys => refreshSession(session, keys),
+    async applyNotice(message) {
+      const notice = parseNotice(message)
+      return isNewNotice(session, notice) ? refreshSession(session, [notice!.key]) : []
+    },
+    close() {
+      session.closed = true
+      if (session.timer) clearTimeout(session.timer)
+    },
+  }
+}
+
+/** Reads the versions at an interval, and reads a changed key again. */
+function startWatch(session: Session, watch: NonNullable<LoadOptions['watch']>): void {
+  const versionsOnly = session.source.versionsOnly
+  if (!versionsOnly) return
+  const interval = typeof watch === 'object' && watch.interval ? watch.interval : 60_000
+  const tick = async () => {
+    try {
+      const now = await versionsOnly()
+      const changed = [...now].filter(([k, v]) => session.versions.get(k) !== v).map(([k]) => k)
+      if (changed.length > 0) await refreshSession(session, changed)
+    } catch {
+      // A store that does not answer: keep the old values, and try at the next tick.
+    }
+    if (!session.closed) session.timer = setTimeout(tick, interval).unref()
+  }
+  session.timer = setTimeout(tick, interval).unref()
+}
+
+/** Whether `load` reads the stores: in `auto` mode, only when no `till run` set the env vars. */
+function readsStores(
+  mode: NonNullable<LoadOptions['mode']>,
+  env: Record<string, string | undefined>,
+  path: string | undefined,
+): boolean {
+  if (mode !== 'auto') return mode === 'stores'
+  return env.TILL_RUN !== '1' && path !== undefined && existsSync(path)
+}
+
+/**
+ * Loads the typed env. It throws {@link TillMissingKeysError} if a key is missing or has a bad
+ * type, and {@link TillStoreError} if a store cannot give a value. Neither shows a value.
+ */
+export async function load<M extends TypedManifest>(
+  manifest: M,
+  options: LoadOptions = {},
+): Promise<TillEnv<M>> {
+  const env = options.source ?? process.env
+  const path = findManifest(options.cwd ?? process.cwd(), options.manifestPath ?? env.TILL_MANIFEST)
+  const useStores = readsStores(options.mode ?? 'auto', env, path)
+  const source = useStores ? await storeSource(path, options, env) : envSource(path, options, env)
+
+  const { environment } = source
   const hint = useStores
     ? `Run \`till check -e ${environment}\`.`
     : 'Run the app under `till run`, or set the env vars.'
-  const first = await read()
+  const first = await source.read()
   const state: State = {
     manifest,
     values: checkEnv(manifest, first.raw, { environment, hint }) as Record<string, unknown>,
   }
-  const versions = first.versions
   options.log?.(
     bootLine(
       Object.values(state.values).filter(v => v !== undefined).length,
@@ -233,77 +371,17 @@ export async function load<M extends TypedManifest>(
     ),
   )
 
-  const refresh = async (keys?: string[]): Promise<KeyChange[]> => {
-    const wanted = keys?.filter(k => manifest.keys[k]) ?? [...manifest.names]
-    if (wanted.length === 0) return []
-    const next = await read(useStores ? wanted : undefined)
-    const fresh = checkEnv(
-      manifest,
-      { ...rawOf(state), ...next.raw },
-      { environment, hint },
-    ) as Record<string, unknown>
-    const changes: KeyChange[] = []
-    for (const key of wanted) {
-      const changed = useStores
-        ? next.versions.get(key) !== versions.get(key)
-        : !same(fresh[key], state.values[key])
-      if (!changed) continue
-      state.values[key] = fresh[key]
-      changes.push({ key, kind: manifest.keys[key]!.kind, version: next.versions.get(key) })
-    }
-    for (const [key, version] of next.versions) versions.set(key, version)
-    if (changes.length > 0) for (const listener of listeners) listener(changes)
-    return changes
+  const session: Session = {
+    manifest,
+    state,
+    source,
+    hint,
+    versions: first.versions,
+    listeners: new Set(),
+    closed: false,
   }
-
-  // A value raw again, for a partial read: the typed values of the keys that were not read.
-  const rawOf = (s: State): Record<string, string> => {
-    const out: Record<string, string> = {}
-    for (const name of s.manifest.names) {
-      const value = s.values[name]
-      if (value === undefined) continue
-      const json = s.manifest.keys[name]!.type.toJson(value)
-      out[name] = typeof json === 'string' ? json : JSON.stringify(json)
-    }
-    return out
-  }
-
-  const controls: TillControls = {
-    environment,
-    source: useStores ? 'stores' : 'env',
-    on(_event, listener) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-    refresh,
-    async applyNotice(message) {
-      const notice = parseNotice(message)
-      if (!notice || notice.environment !== environment || !manifest.keys[notice.key]) return []
-      if (useStores && versions.get(notice.key) === notice.version) return []
-      return refresh([notice.key])
-    },
-    close() {
-      closed = true
-      if (timer) clearTimeout(timer)
-    },
-  }
-
-  if (options.watch && versionsOnly) {
-    const interval =
-      typeof options.watch === 'object' && options.watch.interval ? options.watch.interval : 60_000
-    const tick = async () => {
-      try {
-        const now = await versionsOnly!()
-        const changed = [...now].filter(([k, v]) => versions.get(k) !== v).map(([k]) => k)
-        if (changed.length > 0) await refresh(changed)
-      } catch {
-        // A store that does not answer: keep the old values, and try at the next tick.
-      }
-      if (!closed) timer = setTimeout(tick, interval).unref()
-    }
-    timer = setTimeout(tick, interval).unref()
-  }
-
+  const controls = controlsOf(session)
+  if (options.watch) startWatch(session, options.watch)
   return envObject(state, controls) as TillEnv<M>
 }
 
