@@ -1344,3 +1344,54 @@ describe('the token of a target', () => {
     expect(w.err.text).toContain('op://Dev/App/missing is not in the store')
   })
 })
+
+describe('a key with no value in an environment', () => {
+  const optional = `version: 1
+environments:
+  development:
+    local: true
+  production: {}
+keys:
+  OPT:
+    kind: server
+    optional: true
+    production: aws-sm://acme/app#web
+`
+
+  it('shows a dot for an optional key that has no value', async () => {
+    writeManifest(optional)
+    const w = world()
+    expect(await main(['status'], w.deps)).toBe(0)
+    expect(w.out.text).toMatch(/OPT +server +string +· +aws-sm/)
+  })
+
+  it('has no value to reveal', async () => {
+    writeManifest(optional)
+    const w = world()
+    expect(await main(['get', 'OPT', '-e', 'development', '--reveal'], w.deps)).toBe(1)
+    expect(w.err.text).toBe('OPT: no value\n')
+    expect(w.out.text).toBe('')
+  })
+})
+
+describe('the sync plan, in more detail', () => {
+  const desired = [{ key: 'A', kind: 'secret' as const, value: 'a', version: 'v2' }]
+
+  it('names the old markers to remove, when the target has no record', async () => {
+    const state = { names: new Set(['A', 'TILL_SYNC_0000000000000001']), record: null }
+    const plan = await planSync('p', desired, state, { readsRecord: false, prune: false })
+    expect(plan.marker.add).toMatch(/^TILL_SYNC_[0-9A-F]{16}$/)
+    expect(plan.marker.remove).toEqual(['TILL_SYNC_0000000000000001'])
+    expect(plan.change.map(d => d.key)).toEqual(['A'])
+    expect(plan.note).toBeUndefined()
+  })
+
+  it('has nothing to write when the marker of the record is there', async () => {
+    const marker = await markerName({ v: 1, env: 'p', keys: { A: 'v2' } })
+    const state = { names: new Set(['A', marker]), record: null }
+    const plan = await planSync('p', desired, state, { readsRecord: false, prune: true })
+    expect(plan.same.map(d => d.key)).toEqual(['A'])
+    expect(plan.marker).toEqual({ remove: [] })
+    expect(plan.note).toContain('--prune removes nothing')
+  })
+})
