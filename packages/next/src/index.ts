@@ -29,24 +29,38 @@ interface NextConfigLike {
   env?: Record<string, string | undefined>
 }
 
+function assertNoPublicName(manifest: TypedManifest, source: EnvSource, name: string): void {
+  if (source[`${PREFIX}${name}`] === undefined) return
+  throw new TillLeakError(
+    `${PREFIX}${name} is set, and ${name} is a ${manifest.keys[name]!.kind} key. Next.js would put it in the browser bundle. Remove ${PREFIX}${name}.`,
+  )
+}
+
+function assertNoLeak(manifest: TypedManifest, source: EnvSource): void {
+  const names = [...namesOfKind(manifest, 'secret'), ...namesOfKind(manifest, 'server')]
+  for (const name of names) assertNoPublicName(manifest, source, name)
+}
+
+function publicOnly(manifest: TypedManifest) {
+  const names = namesOfKind(manifest, 'public')
+  return { keys: Object.fromEntries(names.map(n => [n, manifest.keys[n]!])), names }
+}
+
+function toNextEnv(config: Record<string, unknown>): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [name, value] of Object.entries(config))
+    env[`${PREFIX}${name}`] = typeof value === 'string' ? value : JSON.stringify(value)
+  env[CONFIG_NAME] = JSON.stringify(config)
+  return env
+}
+
 /** The NEXT_PUBLIC_* env of the public keys. Throws if a secret or server key has a public name. */
 export function nextPublicEnv(
   manifest: TypedManifest,
   source: EnvSource = process.env,
 ): Record<string, string> {
-  for (const name of [...namesOfKind(manifest, 'secret'), ...namesOfKind(manifest, 'server')]) {
-    const kind = manifest.keys[name]!.kind
-    if (source[`${PREFIX}${name}`] !== undefined)
-      throw new TillLeakError(
-        `${PREFIX}${name} is set, and ${name} is a ${kind} key. Next.js would put it in the browser bundle. Remove ${PREFIX}${name}.`,
-      )
-  }
-  const publicNames = namesOfKind(manifest, 'public')
-  const publicOnly = {
-    keys: Object.fromEntries(publicNames.map(n => [n, manifest.keys[n]!])),
-    names: publicNames,
-  }
-  const { values, missing, invalid } = readEnv(publicOnly, source)
+  assertNoLeak(manifest, source)
+  const { values, missing, invalid } = readEnv(publicOnly(manifest), source)
   if (missing.length > 0 || invalid.length > 0)
     throw new TillMissingKeysError(
       missing,
@@ -54,12 +68,17 @@ export function nextPublicEnv(
       source.TILL_ENV,
       'Run `next build` under `till run`.',
     )
-  const config = publicConfig(manifest, values)
-  const env: Record<string, string> = {}
-  for (const [name, value] of Object.entries(config))
-    env[`${PREFIX}${name}`] = typeof value === 'string' ? value : JSON.stringify(value)
-  env[CONFIG_NAME] = JSON.stringify(config)
-  return env
+  return toNextEnv(publicConfig(manifest, values))
+}
+
+function assertConfigEnv(manifest: TypedManifest, env: Record<string, unknown>): void {
+  for (const name of Object.keys(env)) {
+    const entry = manifest.keys[name]
+    if (entry && entry.kind !== 'public')
+      throw new TillLeakError(
+        `next.config env has ${name}, a ${entry.kind} key. Next.js would put it in the browser bundle.`,
+      )
+  }
 }
 
 /** Adds the public keys to the `env` of a Next.js config. */
@@ -68,10 +87,6 @@ export function withTill<C extends NextConfigLike>(
   options: WithTillOptions,
 ): C & { env: Record<string, string | undefined> } {
   const env = nextPublicEnv(options.manifest, options.source ?? process.env)
-  for (const name of Object.keys(config.env ?? {}))
-    if (options.manifest.keys[name] && options.manifest.keys[name]!.kind !== 'public')
-      throw new TillLeakError(
-        `next.config env has ${name}, a ${options.manifest.keys[name]!.kind} key. Next.js would put it in the browser bundle.`,
-      )
+  assertConfigEnv(options.manifest, config.env ?? {})
   return { ...config, env: { ...config.env, ...env } }
 }

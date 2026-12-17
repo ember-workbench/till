@@ -54,6 +54,41 @@ describe('withTill', () => {
     )
   })
 
+  it('names the key, the kind and the fix in the leak messages', () => {
+    expect(() =>
+      nextPublicEnv(manifest, { ...source, NEXT_PUBLIC_STRIPE_SECRET_KEY: 'sk_live_abcdefghijk' }),
+    ).toThrow(
+      'NEXT_PUBLIC_STRIPE_SECRET_KEY is set, and STRIPE_SECRET_KEY is a secret key. Next.js would put it in the browser bundle. Remove NEXT_PUBLIC_STRIPE_SECRET_KEY.',
+    )
+    expect(() => nextPublicEnv(manifest, { ...source, NEXT_PUBLIC_WEB_CONCURRENCY: '8' })).toThrow(
+      /NEXT_PUBLIC_WEB_CONCURRENCY is set, and WEB_CONCURRENCY is a server key\./,
+    )
+    expect(() => withTill({ env: { STRIPE_SECRET_KEY: 'x' } }, { manifest, source })).toThrow(
+      'next.config env has STRIPE_SECRET_KEY, a secret key. Next.js would put it in the browser bundle.',
+    )
+  })
+
+  it('lets the env of the config keep a public key and an unknown name', () => {
+    const config = withTill(
+      { env: { CHECKOUT_MODE: 'embedded', OTHER: 'x' } },
+      { manifest, source },
+    )
+    expect(config.env.OTHER).toBe('x')
+    expect(config.env.CHECKOUT_MODE).toBe('embedded')
+  })
+
+  it('reads process.env when no source is given', () => {
+    const before = process.env.STRIPE_PUBLISHABLE_KEY
+    process.env.STRIPE_PUBLISHABLE_KEY = 'pk_live_2'
+    try {
+      expect(withTill({}, { manifest }).env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY).toBe('pk_live_2')
+      expect(nextPublicEnv(manifest).NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY).toBe('pk_live_2')
+    } finally {
+      if (before === undefined) delete process.env.STRIPE_PUBLISHABLE_KEY
+      else process.env.STRIPE_PUBLISHABLE_KEY = before
+    }
+  })
+
   it('fails when a public key is missing or bad, with no value', () => {
     const error = (() => {
       try {
