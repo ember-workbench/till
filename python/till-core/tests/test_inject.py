@@ -38,6 +38,9 @@ def test_inject_vector_html(case: dict[str, Any]) -> None:
         (3.0, "3"),
         (-0.0, "0"),
         (0.1, "0.1"),
+        (1.5, "1.5"),
+        (12345.678, "12345.678"),
+        (-2.5, "-2.5"),
         (1e21, "1e+21"),
         (1e20, "100000000000000000000"),
         (123456789012345680000.0, "123456789012345680000"),
@@ -63,6 +66,13 @@ def test_nested_values_use_the_same_rules() -> None:
 def test_control_characters_and_lone_surrogates_are_escaped() -> None:
     assert public_config_json({"T": 'a"b\\c\n\t\x01\x7f'}) == '{"T":"a\\"b\\\\c\\n\\t\\u0001\x7f"}'
     assert public_config_json({"T": "x\udc80y"}) == '{"T":"x\\udc80y"}'
+
+
+def test_false_and_a_key_that_is_not_a_string() -> None:
+    assert public_config_json({"B": False}) == '{"B":false}'
+    bad: dict[Any, Any] = {1: "x"}
+    with pytest.raises(TypeError, match="object key must be a string"):
+        public_config_json(bad)
 
 
 def test_a_value_that_is_not_json_is_an_error() -> None:

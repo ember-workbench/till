@@ -111,8 +111,10 @@ def _till_error(owner: str, attribute: str, text: str) -> TypeError:
     return TypeError(f"Till: the attribute {attribute} of {owner} {text}")
 
 
-def _describe(owner: str, attribute: str, hint: object) -> tuple[Kind, str, str, Any, bool]:
-    """The kind, the type, the Python type, the enum values and the optional flag of a hint."""
+def _unwrap(
+    owner: str, attribute: str, hint: object
+) -> tuple[Any, list[Kind], list[TypeMarker], bool]:
+    """The bare type, the kinds, the markers and the optional flag of a hint."""
     kinds: list[Kind] = []
     markers: list[TypeMarker] = []
     optional = False
@@ -123,40 +125,60 @@ def _describe(owner: str, attribute: str, hint: object) -> tuple[Kind, str, str,
             inner, *metadata = get_args(inner)
             kinds += [item for item in metadata if isinstance(item, Kind)]
             markers += [item for item in metadata if isinstance(item, TypeMarker)]
-            continue
-        if origin is Union or origin is types.UnionType:
-            args = get_args(inner)
-            rest = [arg for arg in args if arg is not type(None)]
-            if optional or len(rest) != 1 or len(args) != 2:
-                raise _till_error(owner, attribute, "has a union type. Use `T | None` only.")
+        elif origin is Union or origin is types.UnionType:
+            inner = _without_none(owner, attribute, inner, optional)
             optional = True
-            inner = rest[0]
-            continue
-        break
+        else:
+            return inner, kinds, markers, optional
 
-    if len(kinds) != 1:
-        raise _till_error(owner, attribute, "needs one kind: Secret, Server or Public.")
-    if len(markers) > 1:
-        raise _till_error(owner, attribute, "has more than one Till type.")
+
+def _without_none(owner: str, attribute: str, union: Any, optional: bool) -> Any:
+    """The type of a `T | None` union. Raises for each other union."""
+    args = get_args(union)
+    rest = [arg for arg in args if arg is not type(None)]
+    if optional or len(rest) != 1 or len(args) != 2:
+        raise _till_error(owner, attribute, "has a union type. Use `T | None` only.")
+    return rest[0]
+
+
+def _enum_type(owner: str, attribute: str, inner: Any) -> tuple[str, str, Any]:
+    values = get_args(inner)
+    if not values or not all(isinstance(value, str) for value in values):
+        raise _till_error(owner, attribute, "is an enum, and its values must be strings.")
+    python_type = f"Literal[{', '.join(json.dumps(value) for value in values)}]"
+    return "enum", python_type, tuple(values)
+
+
+def _type_of(
+    owner: str, attribute: str, inner: Any, markers: list[TypeMarker]
+) -> tuple[str, str, Any]:
+    """The type, the Python type and the enum values of a bare type and its markers."""
     if markers == [JSON]:
-        return kinds[0], "json", "Json", None, optional
+        return "json", "Json", None
     if markers == [URL] and inner is str:
-        return kinds[0], "url", "Url", None, optional
+        return "url", "Url", None
     if get_origin(inner) is Literal:
-        values = get_args(inner)
-        if not values or not all(isinstance(value, str) for value in values):
-            raise _till_error(owner, attribute, "is an enum, and its values must be strings.")
-        python_type = f"Literal[{', '.join(json.dumps(value) for value in values)}]"
-        return kinds[0], "enum", python_type, tuple(values), optional
+        return _enum_type(owner, attribute, inner)
     if not markers and inner in _PLAIN_TYPES:
         type_name, python_type = _PLAIN_TYPES[inner]
-        return kinds[0], type_name, python_type, None, optional
+        return type_name, python_type, None
     raise _till_error(
         owner,
         attribute,
         "does not have a Till type. The types are str, int, float, bool, Url, Json and "
         "Literal[...] of strings.",
     )
+
+
+def _describe(owner: str, attribute: str, hint: object) -> tuple[Kind, str, str, Any, bool]:
+    """The kind, the type, the Python type, the enum values and the optional flag of a hint."""
+    inner, kinds, markers, optional = _unwrap(owner, attribute, hint)
+    if len(kinds) != 1:
+        raise _till_error(owner, attribute, "needs one kind: Secret, Server or Public.")
+    if len(markers) > 1:
+        raise _till_error(owner, attribute, "has more than one Till type.")
+    type_name, python_type, values = _type_of(owner, attribute, inner, markers)
+    return kinds[0], type_name, python_type, values, optional
 
 
 def _default(cls: type, attribute: str) -> tuple[bool, object]:

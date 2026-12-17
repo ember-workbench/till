@@ -61,29 +61,35 @@ def public_config_tag(config: TillEnv | Mapping[str, Any]) -> str:
 
 
 def _encode(value: object) -> str:
+    if isinstance(value, Mapping):
+        return _encode_object(value)
+    if isinstance(value, list | tuple):
+        return "[" + ",".join(_encode(item) for item in value) + "]"
+    return _encode_scalar(value)
+
+
+def _encode_scalar(value: object) -> str:
     if value is None:
         return "null"
-    if value is True:
-        return "true"
-    if value is False:
-        return "false"
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
         return _number(value)
-    if isinstance(value, Mapping):
-        items = [(key, item) for key, item in value.items() if _is_key(key)]
-        if len(items) != len(value):
-            raise TypeError("Till: a JSON object key must be a string")
-        indexes = sorted((item for item in items if _is_index(item[0])), key=lambda i: int(i[0]))
-        others = [item for item in items if not _is_index(item[0])]
-        pairs = [f"{_encode(key)}:{_encode(item)}" for key, item in indexes + others]
-        return "{" + ",".join(pairs) + "}"
-    if isinstance(value, list | tuple):
-        return "[" + ",".join(_encode(item) for item in value) + "]"
     raise TypeError(f"Till: a value of type {type(value).__name__} is not a JSON value")
+
+
+def _encode_object(value: Mapping[Any, Any]) -> str:
+    keys = list(value)
+    if not all(_is_key(key) for key in keys):
+        raise TypeError("Till: a JSON object key must be a string")
+    indexes = sorted((key for key in keys if _is_index(key)), key=int)
+    others = [key for key in keys if not _is_index(key)]
+    pairs = [f"{_encode(key)}:{_encode(value[key])}" for key in indexes + others]
+    return "{" + ",".join(pairs) + "}"
 
 
 def _is_key(key: object) -> bool:
@@ -107,16 +113,18 @@ def _number(value: float) -> str:
     exponent = parts.exponent
     assert isinstance(exponent, int)
     all_digits = "".join(str(digit) for digit in parts.digits)
-    digits = all_digits.rstrip("0")
+    # The value is 0.<digits> * 10**n.
+    return sign + _layout(all_digits.rstrip("0"), len(all_digits) + exponent)
+
+
+def _layout(digits: str, n: int) -> str:
+    """The digits of a number with the point at n, in the form of `Number.prototype.toString`."""
     k = len(digits)
-    n = len(all_digits) + exponent  # The value is 0.<digits> * 10**n.
     if k <= n <= 21:
-        text = digits + "0" * (n - k)
-    elif 0 < n <= 21:
-        text = f"{digits[:n]}.{digits[n:]}"
-    elif -6 < n <= 0:
-        text = "0." + "0" * -n + digits
-    else:
-        mantissa = digits if k == 1 else f"{digits[0]}.{digits[1:]}"
-        text = f"{mantissa}e{'+' if n - 1 >= 0 else '-'}{abs(n - 1)}"
-    return sign + text
+        return digits + "0" * (n - k)
+    if 0 < n <= 21:
+        return f"{digits[:n]}.{digits[n:]}"
+    if -6 < n <= 0:
+        return "0." + "0" * -n + digits
+    mantissa = digits if k == 1 else f"{digits[0]}.{digits[1:]}"
+    return f"{mantissa}e{'+' if n - 1 >= 0 else '-'}{abs(n - 1)}"

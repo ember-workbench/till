@@ -1,4 +1,4 @@
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 
 import pytest
 
@@ -18,6 +18,7 @@ from till import (
     Url,
     keys_of,
 )
+from till._types import JSON
 
 
 class Env(TillEnv):
@@ -332,6 +333,25 @@ def test_an_enum_of_numbers_is_an_error() -> None:
 
         class BadEnum(TillEnv):
             level: Server[Literal[1, 2]]
+
+
+def test_a_union_that_is_not_optional_is_an_error() -> None:
+    with pytest.raises(TypeError, match=r"mode.*union type"):
+
+        class Union3(TillEnv):
+            mode: Server[int | str]
+
+    with pytest.raises(TypeError, match=r"mode.*union type"):
+
+        class Union2(TillEnv):
+            mode: Server[int | str | None]
+
+
+def test_two_till_types_is_an_error() -> None:
+    with pytest.raises(TypeError, match=r"home.*more than one Till type"):
+
+        class TwoTypes(TillEnv):
+            home: Server[Annotated[Url, JSON]]
 
 
 def test_two_kinds_is_an_error() -> None:

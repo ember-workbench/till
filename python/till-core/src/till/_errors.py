@@ -61,13 +61,11 @@ class Report:
         """The text of the error: a head line, then one line for each key. Empty if `ok`."""
         if self.ok:
             return ""
-        heads = []
-        if self.missing:
-            verb = "is" if len(self.missing) == 1 else "are"
-            heads.append(f"{_plural(len(self.missing), 'key')} {verb} missing")
-        if self.invalid:
-            verb = "is" if len(self.invalid) == 1 else "are"
-            heads.append(f"{_plural(len(self.invalid), 'key')} {verb} not valid")
+        heads = [
+            f"{_plural(len(keys), 'key')} {'is' if len(keys) == 1 else 'are'} {what}"
+            for keys, what in ((self.missing, "missing"), (self.invalid, "not valid"))
+            if keys
+        ]
         scope = f" for {self.environment}" if self.environment else ""
         rows = [[key.key, key.kind.value, key.type, ""] for key in self.missing]
         rows += [[key.key, key.kind.value, key.type, key.error] for key in self.invalid]
