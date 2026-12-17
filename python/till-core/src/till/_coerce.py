@@ -3,7 +3,7 @@
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Final, NoReturn
 
 from ._errors import TillError
@@ -58,6 +58,61 @@ def _reject_constant(name: str) -> NoReturn:
     raise ValueError(name)
 
 
+def _coerce_json(raw: str) -> object:
+    try:
+        # RFC 8259 has no NaN and no Infinity. Python accepts them unless we stop it.
+        return json.loads(raw, parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        raise CoercionError(MESSAGES["json"]) from None
+
+
+def _coerce_int(text: str) -> int:
+    # Count the digits before int(), which has a limit of digits.
+    digits = text.lstrip("+-").lstrip("0")
+    if not _INT.fullmatch(text) or len(digits) > 16 or abs(int(text)) > MAX_SAFE_INTEGER:
+        raise CoercionError(MESSAGES["int"])
+    return int(text)
+
+
+def _coerce_number(text: str) -> float:
+    value = float(text) if _NUMBER.fullmatch(text) else math.nan
+    if not math.isfinite(value):
+        raise CoercionError(MESSAGES["number"])
+    return value
+
+
+def _coerce_bool(text: str) -> bool:
+    word = text.lower()
+    if word in _TRUE:
+        return True
+    if word in _FALSE:
+        return False
+    raise CoercionError(MESSAGES["bool"])
+
+
+def _coerce_url(text: str) -> str:
+    if not _URL.fullmatch(text):
+        raise CoercionError(MESSAGES["url"])
+    return text
+
+
+def _coerce_enum(text: str, values: Sequence[str] | None) -> str:
+    if values is None:
+        raise ValueError("Till: an enum needs its values")
+    if text in values:
+        return text
+    raise CoercionError(enum_message(values))
+
+
+# The coercions of the types that read the text with its white space removed.
+_TRIMMED: Final[dict[str, Callable[[str], object]]] = {
+    "int": _coerce_int,
+    "number": _coerce_number,
+    "bool": _coerce_bool,
+    "url": _coerce_url,
+}
+
+
 def coerce(type_name: str, raw: str, values: Sequence[str] | None = None) -> object:
     """The typed value of `raw` for a type of the manifest, or a `CoercionError`.
 
@@ -66,38 +121,9 @@ def coerce(type_name: str, raw: str, values: Sequence[str] | None = None) -> obj
     if type_name == "string":
         return raw
     if type_name == "json":
-        try:
-            # RFC 8259 has no NaN and no Infinity. Python accepts them unless we stop it.
-            return json.loads(raw, parse_constant=_reject_constant)
-        except (ValueError, RecursionError):
-            raise CoercionError(MESSAGES["json"]) from None
-    text = raw.strip(_WHITE_SPACE)
-    if type_name == "int":
-        # Count the digits before int(), which has a limit of digits.
-        digits = text.lstrip("+-").lstrip("0")
-        if not _INT.fullmatch(text) or len(digits) > 16 or abs(int(text)) > MAX_SAFE_INTEGER:
-            raise CoercionError(MESSAGES["int"])
-        return int(text)
-    if type_name == "number":
-        value = float(text) if _NUMBER.fullmatch(text) else math.nan
-        if not math.isfinite(value):
-            raise CoercionError(MESSAGES["number"])
-        return value
-    if type_name == "bool":
-        word = text.lower()
-        if word in _TRUE:
-            return True
-        if word in _FALSE:
-            return False
-        raise CoercionError(MESSAGES["bool"])
-    if type_name == "url":
-        if not _URL.fullmatch(text):
-            raise CoercionError(MESSAGES["url"])
-        return text
+        return _coerce_json(raw)
     if type_name == "enum":
-        if values is None:
-            raise ValueError("Till: an enum needs its values")
-        if text in values:
-            return text
-        raise CoercionError(enum_message(values))
+        return _coerce_enum(raw.strip(_WHITE_SPACE), values)
+    if type_name in _TRIMMED:
+        return _TRIMMED[type_name](raw.strip(_WHITE_SPACE))
     raise ValueError(f"Till: unknown type {type_name!r}. The types are: {', '.join(TYPE_NAMES)}")
