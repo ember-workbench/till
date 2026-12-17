@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
@@ -275,6 +275,104 @@ describe('load() from the stores', () => {
     const error = await load(manifest, { env: 'production', source: {}, cwd: dir }).catch(e => e)
     // The workspace has the package, so the import works; the store call fails with no network.
     expect(error).toBeInstanceOf(Error)
+  })
+})
+
+describe('load() errors and refresh', () => {
+  it('needs a till.yml in stores mode', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
+    const error = await load(manifest, { mode: 'stores', source: {}, cwd: dir }).catch(e => e)
+    expect(error.message).toBe(
+      'Till: no till.yml found. Give manifestPath, or run the app under `till run`.',
+    )
+  })
+
+  it('names each problem of a till.yml that is not valid', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
+    writeFileSync(join(dir, 'till.yml'), 'version: 1\n')
+    const error = await load(manifest, { mode: 'stores', source: {}, cwd: dir }).catch(e => e)
+    expect(error.message).toMatch(/^Till: .*till\.yml is not valid:\n {2}\S+ {2}/)
+  })
+
+  it('says when the environment is not in till.yml', async () => {
+    const error = await load(manifest, {
+      env: 'nowhere',
+      mode: 'stores',
+      source: {},
+      cwd: project(),
+      providers: {},
+    }).catch(e => e)
+    expect(error.message).toMatch(/^Till: .*nowhere/)
+  })
+
+  it('finds till.yml in a parent directory, and at a given path', async () => {
+    const dir = project()
+    const deep = join(dir, 'a', 'b')
+    mkdirSync(deep, { recursive: true })
+    const aws = prodStore()
+    const providers = { 'aws-sm': aws.provider }
+    const parent = await load(manifest, { env: 'production', source: {}, cwd: deep, providers })
+    expect(parent.source).toBe('stores')
+    const given = await load(manifest, {
+      env: 'production',
+      source: {},
+      cwd: deep,
+      manifestPath: join(dir, 'till.yml'),
+      providers,
+    })
+    expect(given.source).toBe('stores')
+  })
+
+  it('reads the env vars again in env mode, and keeps unknown keys out', async () => {
+    const source: Record<string, string | undefined> = { ...SOURCE }
+    const env = await load(manifest, { source })
+    const seen: string[][] = []
+    env.on('change', changes => seen.push(changes.map(c => c.key)))
+    expect(await env.refresh(['NOT_A_KEY'])).toEqual([])
+    expect(await env.refresh()).toEqual([])
+    source.WEB_CONCURRENCY = '9'
+    expect(await env.refresh()).toEqual([
+      { key: 'WEB_CONCURRENCY', kind: 'server', version: undefined },
+    ])
+    expect(env.WEB_CONCURRENCY).toBe(9)
+    expect(seen).toEqual([['WEB_CONCURRENCY']])
+  })
+
+  it('keeps the old values when a store fails during watch, and reads again later', async () => {
+    const aws = prodStore()
+    const describe = aws.provider.describe.bind(aws.provider)
+    let failures = 1
+    aws.provider.describe = async refs => {
+      if (failures-- > 0) throw new Error('no answer')
+      return describe(refs)
+    }
+    const env = await load(manifest, {
+      env: 'production',
+      source: {},
+      cwd: project(),
+      providers: { 'aws-sm': aws.provider },
+      watch: { interval: 5 },
+    })
+    const changed = new Promise<string[]>(resolve =>
+      env.on('change', c => resolve(c.map(x => x.key))),
+    )
+    aws.data['aws-sm://acme/app#pk'] = { value: 'pk_live_789', version: 'v3' }
+    expect(await changed).toEqual(['STRIPE_PUBLISHABLE_KEY'])
+    expect(failures).toBeLessThan(1)
+    env.close()
+  })
+
+  it('does not read a store for a key that is not in the manifest', async () => {
+    const aws = prodStore()
+    const env = await load(manifest, {
+      env: 'production',
+      source: {},
+      cwd: project(),
+      providers: { 'aws-sm': aws.provider },
+    })
+    const reads = aws.calls.resolve.length
+    expect(await env.refresh(['NOT_A_KEY'])).toEqual([])
+    expect(aws.calls.resolve).toHaveLength(reads)
   })
 })
 
