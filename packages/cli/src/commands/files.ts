@@ -7,7 +7,7 @@ import { MIN_SCAN_LENGTH, scanText } from '@till-ts/core'
 import type { Language } from '@till-ts/core/manifest'
 import { GENERATORS, parseManifest, resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Deps } from '../context.js'
+import type { Deps, Loaded } from '../context.js'
 import {
   MANIFEST_NAME,
   UsageError,
@@ -18,6 +18,27 @@ import {
   style,
 } from '../context.js'
 
+/** Checks or writes one generated file. It gives true when the file is not current. */
+function genFile(deps: Deps, loaded: Loaded, [lang, path]: [Language, string], check: boolean) {
+  const s = style(deps.stdout, deps.env)
+  const file = resolvePath(loaded.dir, path)
+  const text = GENERATORS[lang](loaded.manifest)
+  const current = existsSync(file) && readFileSync(file, 'utf8') === text
+  if (check) {
+    deps.stdout.write(
+      `  ${current ? s.ok : s.bad} ${path}${current ? ' is current' : ' is not current: run `till gen`'}\n`,
+    )
+    return !current
+  }
+  if (current) deps.stdout.write(`  ${s.ok} ${path} is current\n`)
+  else {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text)
+    deps.stdout.write(`  ${s.ok} wrote ${path}\n`)
+  }
+  return false
+}
+
 export async function gen(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
     flags: ['check'],
@@ -25,7 +46,6 @@ export async function gen(argv: string[], deps: Deps): Promise<number> {
     aliases: { f: 'manifest' },
   })
   const loaded = loadManifest(deps, args.values.get('manifest'))
-  const s = style(deps.stdout, deps.env)
   const outputs = Object.entries(loaded.manifest.gen) as [Language, string][]
   if (outputs.length === 0) {
     deps.stderr.write(
@@ -33,26 +53,9 @@ export async function gen(argv: string[], deps: Deps): Promise<number> {
     )
     return 1
   }
-  let stale = 0
-  for (const [lang, path] of outputs) {
-    const file = resolvePath(loaded.dir, path)
-    const text = GENERATORS[lang](loaded.manifest)
-    const current = existsSync(file) && readFileSync(file, 'utf8') === text
-    if (args.flags.has('check')) {
-      if (!current) stale++
-      deps.stdout.write(
-        `  ${current ? s.ok : s.bad} ${path}${current ? ' is current' : ' is not current: run `till gen`'}\n`,
-      )
-      continue
-    }
-    if (current) deps.stdout.write(`  ${s.ok} ${path} is current\n`)
-    else {
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, text)
-      deps.stdout.write(`  ${s.ok} wrote ${path}\n`)
-    }
-  }
-  return stale > 0 ? 1 : 0
+  const check = args.flags.has('check')
+  const stale = outputs.filter(output => genFile(deps, loaded, output, check))
+  return stale.length > 0 ? 1 : 0
 }
 
 const SKIP = new Set(['node_modules', '.git'])

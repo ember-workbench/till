@@ -32,11 +32,10 @@ function jsonReport(chosen: Chosen, result: ResolveResult) {
 
 function printText(
   deps: Deps,
-  chosen: Chosen,
-  result: ResolveResult,
+  shown: { chosen: Chosen; result: ResolveResult; elapsed: number },
   options: Options,
-  elapsed: number,
 ): void {
+  const { chosen, result, elapsed } = shown
   const s = style(deps.stdout, deps.env)
   const mode = options.refsOnly ? ' · references only' : ''
   deps.stdout.write(`${header(chosen)}${mode}\n`)
@@ -80,7 +79,7 @@ export async function check(argv: string[], deps: Deps): Promise<number> {
     )
     if (!result.ok) failed = true
     if (options.json) json.push(jsonReport(chosen, result))
-    else printText(deps, chosen, result, options, deps.now() - started)
+    else printText(deps, { chosen, result, elapsed: deps.now() - started }, options)
   }
   if (options.json)
     deps.stdout.write(`${JSON.stringify(args.flags.has('all') ? json : json[0], null, 2)}\n`)

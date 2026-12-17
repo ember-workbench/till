@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { ResolveResult } from '@till-ts/core/manifest'
 import { resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Chosen, Deps, Style } from '../context.js'
+import type { Chosen, Deps, Parsed, Style } from '../context.js'
 import {
   UsageError,
   chooseEnv,
@@ -201,16 +201,11 @@ async function watchVersions(ctx: RunContext, state: RunState): Promise<void> {
   }
 }
 
-function failedStart(
-  deps: Deps,
-  chosen: Chosen,
-  result: ResolveResult,
-  command: string,
-  s: Style,
-): number {
-  deps.stderr.write(`${header(chosen)}\n`)
-  for (const line of keyLines(result, s)) deps.stderr.write(`${line}\n`)
-  deps.stderr.write(`\n${summary(result)} ${command} did not start. No value was printed.\n`)
+function failedStart(ctx: RunContext, result: ResolveResult, s: Style): number {
+  const { stderr } = ctx.deps
+  stderr.write(`${header(ctx.chosen)}\n`)
+  for (const line of keyLines(result, s)) stderr.write(`${line}\n`)
+  stderr.write(`\n${summary(result)} ${ctx.command[0]} did not start. No value was printed.\n`)
   return 1
 }
 
@@ -227,6 +222,22 @@ function announce(ctx: RunContext, result: ResolveResult, s: Style, elapsed: num
   )
 }
 
+function makeContext(args: Parsed, deps: Deps, chosen: Chosen, command: string[]): RunContext {
+  const interval = parseInterval(args.values.get('interval') ?? '')
+  return {
+    deps,
+    chosen,
+    command,
+    redact: args.flags.has('redact') || (deps.env.CI === 'true' && !args.flags.has('no-redact')),
+    say: text => {
+      if (!args.flags.has('quiet')) deps.stderr.write(`${text}\n`)
+    },
+    onChange: args.values.get('on-change'),
+    interval: interval ?? chosen.manifest.live?.interval ?? 60_000,
+    maxDelay: parseInterval(args.values.get('restart-delay') ?? '') ?? 30_000,
+  }
+}
+
 export async function run(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
     flags: ['redact', 'no-redact', 'watch', 'quiet'],
@@ -241,19 +252,7 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
     args.values.get('env'),
   )
   const s = style(deps.stderr, deps.env)
-  const ctx: RunContext = {
-    deps,
-    chosen,
-    command,
-    redact: args.flags.has('redact') || (deps.env.CI === 'true' && !args.flags.has('no-redact')),
-    say: text => {
-      if (!args.flags.has('quiet')) deps.stderr.write(`${text}\n`)
-    },
-    onChange: args.values.get('on-change'),
-    interval:
-      parseInterval(args.values.get('interval') ?? '') ?? chosen.manifest.live?.interval ?? 60_000,
-    maxDelay: parseInterval(args.values.get('restart-delay') ?? '') ?? 30_000,
-  }
+  const ctx = makeContext(args, deps, chosen, command)
 
   const started = deps.now()
   const result = await resolveEnvironment(
@@ -262,7 +261,7 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
     deps.providers,
     chosen.context,
   )
-  if (!result.ok) return failedStart(deps, chosen, result, command[0]!, s)
+  if (!result.ok) return failedStart(ctx, result, s)
   announce(ctx, result, s, deps.now() - started)
 
   const state: RunState = {

@@ -1221,3 +1221,34 @@ describe('till run --watch', () => {
     }
   })
 })
+
+describe('till gen, in more detail', () => {
+  it('says that a manifest with no gen section needs one', async () => {
+    writeManifest(MANIFEST.slice(0, MANIFEST.indexOf('gen:')))
+    const w = world()
+    expect(await main(['gen'], w.deps)).toBe(1)
+    expect(w.err.text).toContain('till.yml has no gen section. Add one, for example:')
+  })
+
+  it('writes each file once, then says that it is current', async () => {
+    const first = world()
+    expect(await main(['gen'], first.deps)).toBe(0)
+    expect(first.out.text).toContain('wrote src/till.gen.ts')
+    expect(first.out.text).toContain('wrote lib/till.rb')
+    const again = world()
+    expect(await main(['gen'], again.deps)).toBe(0)
+    expect(again.out.text).toContain('src/till.gen.ts is current')
+    expect(again.out.text).not.toContain('wrote')
+    const check = world()
+    expect(await main(['gen', '--check'], check.deps)).toBe(0)
+    expect(check.out.text).toContain('lib/till.rb is current')
+  })
+
+  it('writes nothing with --check, and names each file that is not current', async () => {
+    const w = world()
+    expect(await main(['gen', '--check'], w.deps)).toBe(1)
+    expect(w.out.text).toContain('src/till.gen.ts is not current: run `till gen`')
+    expect(w.out.text).toContain('lib/till.rb is not current: run `till gen`')
+    expect(existsSync(join(dir, 'src/till.gen.ts'))).toBe(false)
+  })
+})

@@ -49,6 +49,20 @@ function problemLines(result: ResolveResult, s: Style): string[] {
     .map(r => `  ${s.bad} ${r.key.name}  ${r.error?.message ?? r.invalid ?? 'no value'}`)
 }
 
+/** Resolves the keys of the kinds that the target takes. */
+function resolveTarget(deps: Deps, chosen: Chosen, target: TargetModel): Promise<ResolveResult> {
+  const keys = chosen.manifest.keys.filter(k => target.kinds.includes(k.kind)).map(k => k.name)
+  return resolveEnvironment(chosen.manifest, chosen.environment, deps.providers, chosen.context, {
+    keys,
+  })
+}
+
+function desiredOf(result: ResolveResult): DesiredValue[] {
+  return result.keys
+    .filter(r => r.raw !== undefined)
+    .map(r => ({ key: r.key.name, kind: r.key.kind, value: r.raw!, version: r.version ?? '' }))
+}
+
 function planRows(plan: SyncPlan): string[][] {
   return [
     ...plan.add.map(d => ['+', d.key, d.kind, 'new']),
@@ -76,14 +90,7 @@ export async function syncTarget(
   const s = style(deps.stdout, deps.env)
   const out: Out = line => deps.stdout.write(`${line}\n`)
 
-  const keys = chosen.manifest.keys.filter(k => target.kinds.includes(k.kind)).map(k => k.name)
-  const result = await resolveEnvironment(
-    chosen.manifest,
-    chosen.environment,
-    deps.providers,
-    chosen.context,
-    { keys },
-  )
+  const result = await resolveTarget(deps, chosen, target)
   out(
     `till sync ${target.name} · ${chosen.environment.name} → ${where}${options.plan ? ' · plan only' : ''}`,
   )
@@ -92,13 +99,9 @@ export async function syncTarget(
     out('Nothing was written: fix the keys, then sync again.')
     return false
   }
-  const desired: DesiredValue[] = result.keys
-    .filter(r => r.raw !== undefined)
-    .map(r => ({ key: r.key.name, kind: r.key.kind, value: r.raw!, version: r.version ?? '' }))
-
   const token = await readToken(deps, chosen, target.token, `target ${target.name}`)
   const adapter = adapterFor({ target, where, token, fetch: deps.fetch, seal })
-  const plan = await planSync(chosen.environment.name, desired, await adapter.read(), {
+  const plan = await planSync(chosen.environment.name, desiredOf(result), await adapter.read(), {
     readsRecord: adapter.readsRecord,
     prune: options.prune,
   })
