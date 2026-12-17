@@ -1,3 +1,4 @@
+from collections.abc import Iterator, Mapping
 from typing import Any, Literal
 
 import pytest
@@ -131,3 +132,42 @@ def test_public_config_of_an_env_with_a_missing_public_key_is_an_error() -> None
     with pytest.raises(MissingKeys) as info:
         public_config(Env({}))
     assert str(info.value).splitlines()[0] == "Till: 2 keys are missing"
+
+
+def test_public_config_json_nests_900_objects() -> None:
+    value: Any = 1
+    for _ in range(900):
+        value = {"a": value}
+    assert public_config_json({"N": value}) == '{"N":' + '{"a":' * 900 + "1" + "}" * 901
+
+
+class _Multidict:
+    """A mapping with a repeated key, as a multidict has: `items()` has two pairs for `a`."""
+
+    def __getitem__(self, key: str) -> int:
+        return 1
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(["a", "a"])
+
+    def __len__(self) -> int:
+        return 2
+
+    def items(self) -> list[tuple[str, int]]:
+        return [("a", 1), ("a", 2)]
+
+
+class _MappingText(str):
+    """A text that is also a mapping."""
+
+
+Mapping.register(_Multidict)
+Mapping.register(_MappingText)
+
+
+def test_public_config_json_reads_a_mapping_with_items() -> None:
+    assert public_config_json({"N": _Multidict()}) == '{"N":{"a":1,"a":2}}'
+
+
+def test_public_config_json_writes_a_text_that_is_also_a_mapping_as_text() -> None:
+    assert public_config_json({"N": _MappingText("s")}) == '{"N":"s"}'
