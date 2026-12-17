@@ -86,3 +86,19 @@ def test_the_message_never_contains_the_value() -> None:
         coerce("int", "sk_live_secret")
     assert "sk_live_secret" not in str(info.value)
     assert "sk_live_secret" not in repr(info.value)
+
+
+@pytest.mark.parametrize(
+    ("raw", "error"), [(None, AttributeError), (5, AttributeError), (b"1", TypeError)]
+)
+def test_unknown_type_with_a_raw_that_is_not_text_fails_on_the_strip(
+    raw: Any, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        coerce("nope", raw)
+
+
+@pytest.mark.parametrize("type_name", [["a"], {"a": 1}])
+def test_unknown_type_name_that_is_a_list_or_dict_is_a_value_error(type_name: Any) -> None:
+    with pytest.raises(ValueError, match="Till: unknown type"):
+        coerce(type_name, "x")

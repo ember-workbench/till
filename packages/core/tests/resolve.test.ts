@@ -1,3 +1,5 @@
+import vm from 'node:vm'
+
 import { describe, expect, it } from 'vitest'
 
 import type { Provider, Reference } from '../src/index.js'
@@ -179,6 +181,39 @@ describe('resolveEnvironment', () => {
     }
     const result = await resolveEnvironment(m, m.environments[1]!, { 'aws-sm': thrower }, ctx)
     expect(result.keys[0]!.error?.message).toBe('AWS failed (error)')
+  })
+
+  it('reads an answer from an object with get, or a Map of another realm', async () => {
+    const m = manifest()
+    const answer = { ok: true as const, value: 'https://x.test', version: 'v1' }
+    const duck = { get: () => answer }
+    const foreign = new (vm.runInNewContext('Map') as MapConstructor)([
+      ['aws-sm://acme/app#database_url', answer],
+    ])
+    for (const given of [duck, foreign]) {
+      const provider = {
+        scheme: 'aws-sm',
+        name: 'AWS',
+        resolve: async () => given,
+        describe: async () => given,
+      } as unknown as Provider
+      const result = await resolveEnvironment(m, m.environments[1]!, { 'aws-sm': provider }, ctx)
+      expect(result.keys[0]!.status).toBe('ok')
+      expect(result.envVars['DATABASE_URL']).toBe('https://x.test')
+    }
+  })
+
+  it('rejects with a TypeError when a provider gives undefined', async () => {
+    const m = manifest()
+    const provider = {
+      scheme: 'aws-sm',
+      name: 'AWS',
+      resolve: async () => undefined,
+      describe: async () => undefined,
+    } as unknown as Provider
+    await expect(
+      resolveEnvironment(m, m.environments[1]!, { 'aws-sm': provider }, ctx),
+    ).rejects.toThrow(TypeError)
   })
 
   it('marks a key with no source and no optional flag as missing', async () => {
