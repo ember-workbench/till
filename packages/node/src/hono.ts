@@ -5,13 +5,18 @@
 import { injectPublicResponse } from './index.js'
 
 interface Context {
-  res: Response
+  get res(): Response
+  set res(response: Response | undefined)
 }
 
 /** Hono middleware. */
 export function tillPublic(env: object) {
   return async (c: Context, next: () => Promise<void>) => {
     await next()
-    c.res = await injectPublicResponse(c.res, env)
+    const response = await injectPublicResponse(c.res, env)
+    if (response === c.res) return
+    // Hono copies the headers of the old response, and so its length, when there is one.
+    c.res = undefined
+    c.res = response
   }
 }

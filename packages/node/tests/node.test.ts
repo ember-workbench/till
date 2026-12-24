@@ -635,6 +635,28 @@ describe('the public config', () => {
     expect(await json.text()).toBe('{}')
   })
 
+  it('does not give the old length of the page to Hono', async () => {
+    const env = await load(manifest, { source: SOURCE })
+    // The setter of the Hono context copies the headers of the response that it replaces.
+    let current: Response | undefined = new Response(page, {
+      headers: { 'content-type': 'text/html', 'content-length': String(page.length) },
+    })
+    const c = {
+      get res(): Response {
+        return current!
+      },
+      set res(next: Response | undefined) {
+        if (current && next)
+          for (const [name, value] of current.headers)
+            if (name !== 'content-type') next.headers.set(name, value)
+        current = next
+      },
+    }
+    await honoPublic(env)(c as { res: Response }, async () => undefined)
+    expect(c.res.headers.get('content-length')).toBeNull()
+    expect(await c.res.text()).toContain('pk_live_123')
+  })
+
   it('gives a NestJS middleware class', async () => {
     const env = await load(manifest, { source: SOURCE })
     const Middleware = TillPublicMiddleware(env)
