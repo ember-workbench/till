@@ -202,6 +202,19 @@ describe('the Azure Key Vault provider', () => {
     expect(azure.made).toBe(1)
   })
 
+  it('gives the abort signal of the context to the request', async () => {
+    const seen: unknown[] = []
+    const fetch = (async (_url: string, init?: RequestInit) => {
+      seen.push(init?.signal)
+      return new Response('{}')
+    }) as typeof globalThis.fetch
+    const { signal } = new AbortController()
+    const p = azureKeyVault({ fetch, getToken: async () => 't' })
+    await p.resolve(refs('azure-kv://acme-prod/a'), { ...ctx, signal })
+    await p.resolve(refs('azure-kv://acme-prod/a'), ctx)
+    expect(seen).toEqual([signal, undefined])
+  })
+
   it('has no method that writes', () => {
     expect(Object.keys(azureKeyVault()).sort()).toEqual([
       'describe',

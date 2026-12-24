@@ -73,7 +73,10 @@ export function azureKeyVault(options: AzureOptions = {}): Provider {
       }
     }
     try {
-      const response = await http(url, { headers: { Authorization: `Bearer ${token}` } })
+      const response = await http(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        ...(context.signal ? { signal: context.signal } : {}),
+      })
       if (!response.ok) return { error: azureError(response.status, what) }
       return { body: (await response.json()) as T }
     } catch (error) {
