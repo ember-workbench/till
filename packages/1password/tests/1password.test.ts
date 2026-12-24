@@ -255,6 +255,19 @@ describe('the 1Password provider', () => {
     })
   })
 
+  it.each(['Sign in with Apple', 'Unlock keys', 'Monitor 27" sign in'])(
+    'does not read the name %j in an error that it does not know',
+    async item => {
+      const stderr = `[ERROR] More than one item with ID "x" exist for the item "${item}" in vault "Office"`
+      const op = fakeOp({}, { [`Office/${item}`]: { code: 1, stdout: '', stderr } })
+      const raw = `op://Office/${item}/key`
+      expect((await onePassword({ run: op.run }).resolve(refs(raw), ctx)).get(raw)).toMatchObject({
+        ok: false,
+        error: { code: 'unavailable' },
+      })
+    },
+  )
+
   it('knows the error of an item with a quotation mark in its name', async () => {
     const op = fakeOp({})
     const raw = 'op://Office/Monitor 27" login/key'

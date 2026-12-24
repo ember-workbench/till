@@ -107,17 +107,13 @@ const OP_ERRORS: { text: RegExp; code: StoreErrorCode; message: (what: string) =
  * value can get into a message.
  */
 export function opError(result: RunResult, what: string): StoreError {
-  // op writes the names of items and vaults in quotation marks. A name is not a text to match.
-  const text = result.stderr.toLowerCase().replace(/"[^"]*"/g, '""')
+  const text = result.stderr.toLowerCase()
   if (result.code === 127 || text.includes('enoent'))
     return storeError(
       'unavailable',
       'the 1Password CLI (op) is not installed. Install it, then run `op signin`',
     )
-  // A name with one quotation mark breaks the pairs, and then the full text has the error.
-  const known =
-    OP_ERRORS.find(e => e.text.test(text)) ??
-    OP_ERRORS.find(e => e.text.test(result.stderr.toLowerCase()))
+  const known = OP_ERRORS.find(e => e.text.test(text))
   if (known) return storeError(known.code, known.message(what))
   return storeError('unavailable', `op failed for ${what} (exit code ${result.code})`)
 }
@@ -187,7 +183,12 @@ export function onePassword(options: OnePasswordOptions = {}): Provider {
       const result = await run([...args, ...accountArgs(context)], context.env)
       const what = `item "${item}" in vault "${vault}"`
       if (result.code !== 0) {
-        results.set(group, { error: opError(result, what) })
+        // op writes the names in quotation marks. A name is not a text to match.
+        const stderr = [item, vault].reduce(
+          (text, name) => text.replaceAll(`"${name}"`, '""'),
+          result.stderr,
+        )
+        results.set(group, { error: opError({ ...result, stderr }, what) })
         return
       }
       try {
