@@ -12,6 +12,7 @@ import type { Provider, Reference } from '@till-ts/core'
 import { storeError } from '@till-ts/core'
 
 import { createAlarm, eventReply } from '../src/commands/watch.js'
+import { parseArgs } from '../src/context.js'
 import type { Deps } from '../src/index.js'
 import { HELP, main, markerName, parseDotenv, planSync, redactor } from '../src/index.js'
 
@@ -1737,5 +1738,51 @@ describe('parseDotenv, the quotation marks', () => {
       ['G', "it's"],
       ['H', ''],
     ])
+  })
+})
+
+describe('the words of the command line', () => {
+  it('does not read a value for an option that takes none', async () => {
+    for (const argv of [
+      ['sync', 'heroku', '--prune=false'],
+      ['check', '--all=no'],
+    ]) {
+      const w = world({ HEROKU_API_KEY: 'hk' })
+      expect(await main(argv, w.deps)).toBe(2)
+      expect(w.err.text).toMatch(/--(prune|all) takes no value\n$/)
+      expect(w.fetched).toEqual([])
+    }
+  })
+
+  it('does not know a command with a name of Object.prototype', async () => {
+    for (const command of ['constructor', 'toString', '__proto__']) {
+      const w = world()
+      expect(await main([command], w.deps)).toBe(2)
+      expect(w.err.text).toBe(`till: unknown command "${command}". Run \`till help\`.\n`)
+    }
+  })
+
+  it('reads each form of an option', () => {
+    const spec = { flags: ['all'], values: ['env'], aliases: { e: 'env', a: 'all' } }
+    const parsed = (...argv: string[]) => {
+      const { flags, values, positionals, rest } = parseArgs(argv, spec)
+      return [[...flags], Object.fromEntries(values), positionals, rest]
+    }
+    expect(parsed('x', '-e', 'p', '--all', '-', 'y')).toEqual([
+      ['all'],
+      { env: 'p' },
+      ['x', '-', 'y'],
+      undefined,
+    ])
+    expect(parsed('--env=a=b', '-a', '--', '--all', 'z')).toEqual([
+      ['all'],
+      { env: 'a=b' },
+      [],
+      ['--all', 'z'],
+    ])
+    expect(parsed('--env=')).toEqual([[], { env: '' }, [], undefined])
+    expect(parsed('-e', '--all')).toEqual([[], { env: '--all' }, [], undefined])
+    expect(() => parsed('--env')).toThrow('--env needs a value')
+    expect(() => parsed('-x=1')).toThrow('unknown option -x=1')
   })
 })

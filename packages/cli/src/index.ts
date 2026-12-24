@@ -78,7 +78,7 @@ export async function main(argv: string[], deps: Deps = defaultDeps()): Promise<
   const [command, ...rest] = argv
   const done = builtin(command, deps)
   if (done !== undefined) return done
-  const handler = COMMANDS[command!]
+  const handler = Object.hasOwn(COMMANDS, command!) ? COMMANDS[command!] : undefined
   if (!handler) {
     deps.stderr.write(`till: unknown command "${command}". Run \`till help\`.\n`)
     return 2

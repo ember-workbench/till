@@ -273,6 +273,7 @@ export function parseArgs(
       ]
       const name = alias(rawName)
       if (spec.flags.includes(name)) {
+        if (inline !== undefined) throw new UsageError(`--${name} takes no value`)
         out.flags.add(name)
         continue
       }
