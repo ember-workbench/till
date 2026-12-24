@@ -45,8 +45,8 @@ export function vaultError(status: number, what: string): StoreError {
   return storeError('unavailable', `Vault answered ${status} for ${what}`)
 }
 
-/** The address for a message, with no user and no password. */
-const shown = (address: string) => address.replace(/\/\/.*@/, '//***@')
+/** The address for a message, with no user and no password. The address can have no scheme. */
+const shown = (address: string) => address.replace(/^([a-z][a-z0-9+.-]*:[\\/]+)?.*@/is, '$1***@')
 
 interface Connection {
   address: string | undefined

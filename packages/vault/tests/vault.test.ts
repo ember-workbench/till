@@ -296,6 +296,18 @@ describe('the Vault provider', () => {
     })
   })
 
+  it.each([
+    ['joe:p/ss@vault.acme.test:8200', '***@vault.acme.test:8200'],
+    ['https:/joe:p@vault.acme.test', 'https:/***@vault.acme.test'],
+    ['https:joe:p@vault.acme.test', '***@vault.acme.test'],
+    ['HTTPS://joe:p\nq@vault.acme.test', 'HTTPS://***@vault.acme.test'],
+    ['https://vault.acme.test:8200', 'https://vault.acme.test:8200'],
+  ])('does not show the password of the address %j', async (address, label) => {
+    const context = { environment: 'x', env: { VAULT_ADDR: address, VAULT_TOKEN: 't' } }
+    const v = vault({ fetch: (() => Promise.reject(new TypeError('x'))) as typeof fetch })
+    expect((await v.doctor!(context))[0]!.label).toBe(`Vault address: ${label}`)
+  })
+
   it('reads the token file one time for all the paths', async () => {
     let reads = 0
     const readTokenFile = async () => {
