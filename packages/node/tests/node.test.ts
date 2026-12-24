@@ -376,6 +376,73 @@ describe('load() errors and refresh', () => {
   })
 })
 
+describe('load() names where the values came from', () => {
+  const small = defineManifest({
+    NEEDED: secret(string),
+    MAYBE: server(string, undefined, { optional: true }),
+  })
+  const smallYaml = `version: 1
+environments: { local: { local: true }, prod: {} }
+keys:
+  NEEDED: { kind: secret, local: a }
+  MAYBE: { kind: server, optional: true }
+`.replace('local: a }', 'local: a, prod: aws-sm://x }')
+
+  function smallProject() {
+    const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
+    writeFileSync(join(dir, 'till.yml'), smallYaml)
+    return dir
+  }
+
+  it('chooses the env option, then TILL_ENV, then the first local one, then development', async () => {
+    const empty = mkdtempSync(join(tmpdir(), 'till-node-'))
+    const environment = async (options: Parameters<typeof load>[1]) =>
+      (await load(small, { mode: 'env', ...options })).environment
+    const source = { NEEDED: 'a', TILL_ENV: 'from-env' }
+    expect(await environment({ env: 'given', source, cwd: smallProject() })).toBe('given')
+    expect(await environment({ source, cwd: smallProject() })).toBe('from-env')
+    expect(await environment({ source: { NEEDED: 'a' }, cwd: smallProject() })).toBe('local')
+    expect(await environment({ source: { NEEDED: 'a' }, cwd: empty })).toBe('development')
+  })
+
+  it('counts the keys with a value in the boot line of the stores', async () => {
+    const lines: string[] = []
+    const log = (line: string) => lines.push(line)
+    const dir = smallProject()
+    // TILL_MANIFEST gives the path, and the search does not start in the directory.
+    const source = { TILL_MANIFEST: join(dir, 'till.yml') }
+    const env = await load(small, { source, cwd: tmpdir(), log })
+    expect([env.source, env.environment]).toEqual(['stores', 'local'])
+    expect(lines).toEqual(['Till: 1 key present from the stores, types valid (local)'])
+  })
+
+  it('gives the hint for each source when a key is missing', async () => {
+    const message = async (options: Parameters<typeof load>[1]) =>
+      load(defineManifest({ ...small.keys, OTHER: secret(string) }), options).then(
+        () => '',
+        (e: Error) => e.message,
+      )
+    expect(await message({ source: {}, cwd: smallProject() })).toMatch(
+      /for local\n {2}OTHER .*\nRun `till check -e local`\.$/,
+    )
+    expect(await message({ mode: 'env', env: 'x', source: { NEEDED: 'a' } })).toMatch(
+      /for x\n {2}OTHER .*\nRun the app under `till run`, or set the env vars\.$/,
+    )
+  })
+
+  it('reads nothing for an unknown key, and gives the hint again when a refresh fails', async () => {
+    const source: Record<string, string | undefined> = { NEEDED: 'a' }
+    const env = await load(small, { mode: 'env', env: 'x', source })
+    source.NEEDED = undefined
+    expect(await env.refresh(['NOT_A_KEY'])).toEqual([])
+    await expect(env.refresh(['NOT_A_KEY', 'NEEDED'])).rejects.toThrow(
+      /1 key is missing for x\n.*\nRun the app under `till run`/,
+    )
+    source.NEEDED = 'b'
+    expect((await env.refresh(['NOT_A_KEY', 'NEEDED'])).map(c => c.key)).toEqual(['NEEDED'])
+  })
+})
+
 describe('the public config', () => {
   const page =
     '<html><head><script type="application/json" id="till-public"></script></head><body></body></html>'
