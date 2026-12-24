@@ -193,6 +193,15 @@ describe('the Azure Key Vault provider', () => {
     ])
   })
 
+  it('makes one credential when two requests start at one time', async () => {
+    vi.resetModules()
+    const fresh = await import('../src/index.js')
+    azure.made = 0
+    const p = fresh.azureKeyVault({ fetch: fakeFetch({}).fetch })
+    await p.resolve(refs('azure-kv://acme-prod/a', 'azure-kv://acme-prod/b'), ctx)
+    expect(azure.made).toBe(1)
+  })
+
   it('has no method that writes', () => {
     expect(Object.keys(azureKeyVault()).sort()).toEqual([
       'describe',

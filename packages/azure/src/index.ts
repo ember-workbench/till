@@ -30,7 +30,8 @@ let credential: { getToken(scope: string): Promise<{ token: string } | null> } |
 async function defaultToken(): Promise<string> {
   if (!credential) {
     const { DefaultAzureCredential } = await import('@azure/identity')
-    credential = new DefaultAzureCredential()
+    // A second call can come here during the import: it uses the same credential.
+    credential ??= new DefaultAzureCredential()
   }
   const token = await credential.getToken(SCOPE)
   if (!token) throw Object.assign(new Error('no token'), { name: 'NoToken' })
