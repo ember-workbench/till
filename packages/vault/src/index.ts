@@ -45,6 +45,9 @@ export function vaultError(status: number, what: string): StoreError {
   return storeError('unavailable', `Vault answered ${status} for ${what}`)
 }
 
+/** The address for a message, with no user and no password. */
+const shown = (address: string) => address.replace(/\/\/.*@/, '//***@')
+
 export function vault(options: VaultOptions = {}): Provider {
   const http = options.fetch ?? fetch
   const readTokenFile = options.readTokenFile ?? defaultTokenFile
@@ -94,7 +97,7 @@ export function vault(options: VaultOptions = {}): Provider {
       const name = (error as { name?: string })?.name ?? 'Error'
       return {
         ok: false,
-        error: storeError('unavailable', `Vault at ${address} cannot be reached (${name})`),
+        error: storeError('unavailable', `Vault at ${shown(address)} cannot be reached (${name})`),
       }
     }
   }
@@ -168,7 +171,7 @@ export function vault(options: VaultOptions = {}): Provider {
       const { address, token } = await connection(context)
       const checks: DoctorCheck[] = [
         address
-          ? { ok: true, label: `Vault address: ${address}` }
+          ? { ok: true, label: `Vault address: ${shown(address)}` }
           : {
               ok: false,
               label: 'Vault address: not set',

@@ -266,6 +266,22 @@ describe('the Vault provider', () => {
     })
   })
 
+  it('does not show the user and the password of the address', async () => {
+    const v = vault({ fetch: (() => Promise.reject(new TypeError('x'))) as typeof fetch })
+    const context = {
+      environment: 'x',
+      env: { VAULT_ADDR: 'https://joe:p/ss@vault.acme.test', VAULT_TOKEN: 't' },
+    }
+    const raw = 'vault://kv/app#a'
+    expect((await v.resolve(refs(raw), context)).get(raw)).toMatchObject({
+      error: { message: 'Vault at https://***@vault.acme.test cannot be reached (TypeError)' },
+    })
+    expect((await v.doctor!(context))[0]).toEqual({
+      ok: true,
+      label: 'Vault address: https://***@vault.acme.test',
+    })
+  })
+
   it('has no method that writes', () => {
     expect(Object.keys(vault()).sort()).toEqual(['describe', 'doctor', 'name', 'resolve', 'scheme'])
   })
