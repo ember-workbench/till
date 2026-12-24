@@ -39,10 +39,11 @@ function planFromRecord(plan: SyncPlan, input: PlanInput): void {
     else plan.same.push(d)
   }
   // Only the keys that sync wrote (they are in the record) can be removed.
-  if (prune) {
-    const wanted = new Set(desired.map(d => d.key))
-    plan.remove = Object.keys(old).filter(k => !wanted.has(k) && state.names.has(k))
-  }
+  const wanted = new Set(desired.map(d => d.key))
+  const unwanted = Object.keys(old).filter(k => !wanted.has(k) && state.names.has(k))
+  if (prune) plan.remove = unwanted
+  // The record keeps them, or a later --prune cannot find them.
+  else for (const key of unwanted) plan.record.keys[key] = old[key]!
 }
 
 /** The plan for a target that cannot give the record back: a marker name stands for it. */

@@ -488,6 +488,19 @@ describe('the sync plan', () => {
     expect(plan.remove).toEqual(['OLD'])
   })
 
+  it('keeps a key that sync wrote in the record, until --prune removes it', async () => {
+    const state = {
+      names: new Set(['A', 'B', 'OLD']),
+      record: { v: 1 as const, env: 'p', keys: { A: 'v1', OLD: 'v1', GONE: 'v1' } },
+    }
+    const keep = await planSync('p', desired, state, { readsRecord: true, prune: false })
+    expect(keep.record.keys).toEqual({ A: 'v2', B: 'v1', OLD: 'v1' })
+    expect(keep.remove).toEqual([])
+    const prune = await planSync('p', desired, state, { readsRecord: true, prune: true })
+    expect(prune.record.keys).toEqual({ A: 'v2', B: 'v1' })
+    expect(prune.remove).toEqual(['OLD'])
+  })
+
   it('never removes a variable that sync did not write', async () => {
     const state = { names: new Set(['A', 'MINE']), record: null }
     const plan = await planSync('p', desired, state, { readsRecord: true, prune: true })
