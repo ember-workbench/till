@@ -61,8 +61,13 @@ def public_config_tag(config: TillEnv | Mapping[str, Any]) -> str:
 
 
 def _encode(value: object) -> str:
+    # One frame for each level of nesting: this function is the only recursive one. The scalar
+    # types come before the `Mapping` test, as in the first version.
+    if value is None or isinstance(value, str | int | float):
+        return _encode_scalar(value)
     if isinstance(value, Mapping):
-        return _encode_object(value)
+        pairs = [f"{_encode(key)}:{_encode(item)}" for key, item in _object_items(value)]
+        return "{" + ",".join(pairs) + "}"
     if isinstance(value, list | tuple):
         return "[" + ",".join(_encode(item) for item in value) + "]"
     return _encode_scalar(value)
@@ -82,14 +87,14 @@ def _encode_scalar(value: object) -> str:
     raise TypeError(f"Till: a value of type {type(value).__name__} is not a JSON value")
 
 
-def _encode_object(value: Mapping[Any, Any]) -> str:
-    keys = list(value)
-    if not all(_is_key(key) for key in keys):
+def _object_items(value: Mapping[Any, Any]) -> list[tuple[str, Any]]:
+    """The pairs of an object in the order of `JSON.stringify`, read with `items()`."""
+    items = [(key, item) for key, item in value.items() if _is_key(key)]
+    if len(items) != len(value):
         raise TypeError("Till: a JSON object key must be a string")
-    indexes = sorted((key for key in keys if _is_index(key)), key=int)
-    others = [key for key in keys if not _is_index(key)]
-    pairs = [f"{_encode(key)}:{_encode(value[key])}" for key in indexes + others]
-    return "{" + ",".join(pairs) + "}"
+    indexes = sorted((item for item in items if _is_index(item[0])), key=lambda i: int(i[0]))
+    others = [item for item in items if not _is_index(item[0])]
+    return indexes + others
 
 
 def _is_key(key: object) -> bool:

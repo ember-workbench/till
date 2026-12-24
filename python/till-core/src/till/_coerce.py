@@ -122,8 +122,12 @@ def coerce(type_name: str, raw: str, values: Sequence[str] | None = None) -> obj
         return raw
     if type_name == "json":
         return _coerce_json(raw)
+    # Read `raw` before the check of the type name, as the first version did: a `raw` that is not
+    # text fails here for an unknown type too.
+    text = raw.strip(_WHITE_SPACE)
     if type_name == "enum":
-        return _coerce_enum(raw.strip(_WHITE_SPACE), values)
-    if type_name in _TRIMMED:
-        return _TRIMMED[type_name](raw.strip(_WHITE_SPACE))
+        return _coerce_enum(text, values)
+    # A name that is not a string (a list, a dict) is not hashable: it is an unknown type.
+    if isinstance(type_name, str) and type_name in _TRIMMED:
+        return _TRIMMED[type_name](text)
     raise ValueError(f"Till: unknown type {type_name!r}. The types are: {', '.join(TYPE_NAMES)}")

@@ -99,17 +99,18 @@ async function askProvider(
   provider: Provider,
   references: Reference[],
   run: Run,
-): Promise<Answers | StoreError> {
+): Promise<{ answers: Answers } | { failed: StoreError }> {
   const { context, options } = run
   try {
-    return options.describeOnly
+    const answers = options.describeOnly
       ? await provider.describe(references, context)
       : await provider.resolve(references, context)
+    return { answers }
   } catch (cause) {
     // A provider must not throw, but if one does, its message can hold anything: keep only
     // the class of the error.
     const name = cause instanceof Error ? cause.name : 'error'
-    return storeError('unavailable', `${provider.name} failed (${name})`)
+    return { failed: storeError('unavailable', `${provider.name} failed (${name})`) }
   }
 }
 
@@ -138,11 +139,13 @@ async function readStore(run: Run, scheme: Scheme, batch: Map<string, Reference>
     failAll(references, error, run.answers)
     return
   }
-  const result = await askProvider(provider, references, run)
-  if (!(result instanceof Map)) {
-    failAll(references, result, run.answers)
+  const asked = await askProvider(provider, references, run)
+  if ('failed' in asked) {
+    failAll(references, asked.failed, run.answers)
     return
   }
+  // The provider answer is read as before: any object with `get`, and no check of its type.
+  const result = asked.answers
   for (const r of references)
     run.answers.set(
       r.raw,
