@@ -13,6 +13,7 @@ from typing import (
     ClassVar,
     Final,
     Literal,
+    TypeVar,
     Union,
     get_args,
     get_origin,
@@ -23,6 +24,8 @@ from typing import (
 from ._coerce import CoercionError, coerce
 from ._errors import InvalidKey, MissingKey, Report, raise_for
 from ._types import JSON, URL, Kind, TypeMarker
+
+_T = TypeVar("_T")
 
 _ATTRIBUTE: Final = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -111,32 +114,31 @@ def _till_error(owner: str, attribute: str, text: str) -> TypeError:
     return TypeError(f"Till: the attribute {attribute} of {owner} {text}")
 
 
-def _unwrap(
-    owner: str, attribute: str, hint: object
-) -> tuple[Any, list[Kind], list[TypeMarker], bool]:
-    """The bare type, the kinds, the markers and the optional flag of a hint."""
-    kinds: list[Kind] = []
-    markers: list[TypeMarker] = []
+def _unwrap(owner: str, attribute: str, hint: object) -> tuple[Any, list[Any], bool]:
+    """The bare type, the metadata of each `Annotated` and the optional flag of a hint."""
+    metadata: list[Any] = []
     optional = False
     inner: Any = hint
     while True:
         origin = get_origin(inner)
         if origin is Annotated:
-            inner, *metadata = get_args(inner)
-            kinds += [item for item in metadata if isinstance(item, Kind)]
-            markers += [item for item in metadata if isinstance(item, TypeMarker)]
-        elif origin is Union or origin is types.UnionType:
+            inner, *more = get_args(inner)
+            metadata += more
+        elif origin in (Union, types.UnionType):
             inner = _without_none(owner, attribute, inner, optional)
             optional = True
         else:
-            return inner, kinds, markers, optional
+            return inner, metadata, optional
+
+
+def _items(metadata: list[Any], cls: type[_T]) -> list[_T]:
+    return [item for item in metadata if isinstance(item, cls)]
 
 
 def _without_none(owner: str, attribute: str, union: Any, optional: bool) -> Any:
     """The type of a `T | None` union. Raises for each other union."""
-    args = get_args(union)
-    rest = [arg for arg in args if arg is not type(None)]
-    if optional or len(rest) != 1 or len(args) != 2:
+    rest = [arg for arg in get_args(union) if arg is not type(None)]
+    if optional or len(rest) != 1:
         raise _till_error(owner, attribute, "has a union type. Use `T | None` only.")
     return rest[0]
 
@@ -172,7 +174,8 @@ def _type_of(
 
 def _describe(owner: str, attribute: str, hint: object) -> tuple[Kind, str, str, Any, bool]:
     """The kind, the type, the Python type, the enum values and the optional flag of a hint."""
-    inner, kinds, markers, optional = _unwrap(owner, attribute, hint)
+    inner, metadata, optional = _unwrap(owner, attribute, hint)
+    kinds, markers = _items(metadata, Kind), _items(metadata, TypeMarker)
     if len(kinds) != 1:
         raise _till_error(owner, attribute, "needs one kind: Secret, Server or Public.")
     if len(markers) > 1:
@@ -189,6 +192,29 @@ def _default(cls: type, attribute: str) -> tuple[bool, object]:
                 return value.key.has_default, value.key.default
             return True, value
     return False, None
+
+
+def _declared_key(cls: type, attribute: str, hint: object) -> Key:
+    """The key that an annotation of the class declares. Raises for a bad name or type."""
+    owner = cls.__name__
+    if not _ATTRIBUTE.fullmatch(attribute):
+        raise _till_error(owner, attribute, "must be the key name in lower case, as in `api_url`.")
+    if attribute in _RESERVED:
+        raise _till_error(owner, attribute, "hides a method of TillEnv.")
+    kind, type_name, python_type, values, optional = _describe(owner, attribute, hint)
+    has_default, default = _default(cls, attribute)
+    return Key(
+        attribute=attribute,
+        name=attribute.upper(),
+        kind=kind,
+        type=type_name,
+        python_type=python_type,
+        values=values,
+        optional=optional,
+        # `T | None = None`: the key has no value, not the value None.
+        has_default=has_default and not (optional and default is None),
+        default=default,
+    )
 
 
 class TillEnv:
@@ -211,30 +237,7 @@ class TillEnv:
         for attribute, hint in get_type_hints(cls, include_extras=True).items():
             if attribute.startswith("_") or get_origin(hint) is ClassVar:
                 continue
-            if not _ATTRIBUTE.fullmatch(attribute):
-                raise _till_error(
-                    cls.__name__, attribute, "must be the key name in lower case, as in `api_url`."
-                )
-            if attribute in _RESERVED:
-                raise _till_error(cls.__name__, attribute, "hides a method of TillEnv.")
-            kind, type_name, python_type, values, optional = _describe(
-                cls.__name__, attribute, hint
-            )
-            has_default, default = _default(cls, attribute)
-            if optional and default is None:
-                # `T | None = None`: the key has no value, not the value None.
-                has_default = False
-            key = Key(
-                attribute=attribute,
-                name=attribute.upper(),
-                kind=kind,
-                type=type_name,
-                python_type=python_type,
-                values=values,
-                optional=optional,
-                has_default=has_default,
-                default=default,
-            )
+            key = _declared_key(cls, attribute, hint)
             keys.append(key)
             setattr(cls, attribute, _KeyAttribute(key))
         cls._till_keys = tuple(keys)

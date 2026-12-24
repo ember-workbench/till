@@ -18,7 +18,7 @@ from till import (
     Url,
     keys_of,
 )
-from till._types import JSON
+from till._types import JSON, URL
 
 
 class Env(TillEnv):
@@ -378,3 +378,47 @@ def test_the_errors_survive_pickle() -> None:
     assert isinstance(copy, MissingKeys)
     assert str(copy) == str(info.value)
     assert copy.report == info.value.report
+
+
+def test_a_key_name_that_is_not_in_lower_case_is_an_error() -> None:
+    with pytest.raises(TypeError, match=r"apiUrl of BadName must be the key name in lower case"):
+
+        class BadName(TillEnv):
+            apiUrl: Server[str]
+
+
+def test_an_optional_key_with_a_default_has_the_default() -> None:
+    class Defaults(TillEnv):
+        port: Server[int | None] = 80
+
+    assert keys_of(Defaults)[0].has_default
+    assert Defaults({}).port == 80
+
+
+def test_the_class_arguments_go_to_the_next_class() -> None:
+    seen: list[str] = []
+
+    class Mixin:
+        def __init_subclass__(cls, *, label: str, **kwargs: object) -> None:
+            super().__init_subclass__(**kwargs)
+            seen.append(label)
+
+    class Labelled(TillEnv, Mixin, label="a"):
+        port: Server[int] = 80
+
+    assert seen == ["a"]
+    assert [key.name for key in keys_of(Labelled)] == ["PORT"]
+
+
+def test_two_optional_levels_are_an_error() -> None:
+    with pytest.raises(TypeError, match=r"name.*union type"):
+
+        class Twice(TillEnv):
+            name: Secret[str | None] | None
+
+
+def test_a_url_that_is_not_a_text_is_an_error() -> None:
+    with pytest.raises(TypeError, match=r"home.*does not have a Till type"):
+
+        class BadUrl(TillEnv):
+            home: Server[Annotated[int, URL]]

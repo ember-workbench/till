@@ -52,6 +52,12 @@ def test_inject_vector_html(case: dict[str, Any]) -> None:
         (6.02e23, "6.02e+23"),
         (2.5e300, "2.5e+300"),
         (9007199254740991, "9007199254740991"),
+        (-9007199254740991, "-9007199254740991"),
+        # A json key can hold a larger integer. JavaScript reads it as a float.
+        (12345678901234567890, "12345678901234567000"),
+        (-9007199254740993, "-9007199254740992"),
+        (10**21, "1e+21"),
+        (10**400, "null"),
     ],
 )
 def test_numbers_as_javascript_writes_them(value: float, text: str) -> None:
@@ -175,3 +181,16 @@ def test_public_config_json_reads_a_mapping_with_items() -> None:
 
 def test_public_config_json_writes_a_text_that_is_also_a_mapping_as_text() -> None:
     assert public_config_json({"N": _MappingText("s")}) == '{"N":"s"}'
+
+
+def test_object_keys_that_are_array_indexes_come_first_in_number_order() -> None:
+    config = {"a": 1, "10": 1, "9": 1, "01": 1, "": 1, "4294967295": 1, "4294967294": 1}
+    assert public_config_json(config) == (
+        '{"9":1,"10":1,"4294967294":1,"a":1,"01":1,"":1,"4294967295":1}'
+    )
+
+
+def test_a_tuple_is_a_list_and_a_type_that_is_not_json_is_an_error() -> None:
+    assert public_config_json({"N": (1, "a")}) == '{"N":[1,"a"]}'
+    with pytest.raises(TypeError, match="Till: a value of type bytes is not a JSON value"):
+        public_config_json({"N": b"x"})
