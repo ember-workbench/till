@@ -52,6 +52,12 @@ def test_inject_vector_html(case: dict[str, Any]) -> None:
         (6.02e23, "6.02e+23"),
         (2.5e300, "2.5e+300"),
         (9007199254740991, "9007199254740991"),
+        (-9007199254740991, "-9007199254740991"),
+        # A json key can hold a larger integer. JavaScript reads it as a float.
+        (12345678901234567890, "12345678901234567000"),
+        (-9007199254740993, "-9007199254740992"),
+        (10**21, "1e+21"),
+        (10**400, "null"),
     ],
 )
 def test_numbers_as_javascript_writes_them(value: float, text: str) -> None:

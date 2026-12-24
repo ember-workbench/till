@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, Final
 
+from ._coerce import MAX_SAFE_INTEGER
 from ._env import NO_VALUE, TillEnv, keys_of
 from ._types import Kind
 
@@ -81,10 +82,21 @@ def _encode_scalar(value: object) -> str:
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
     if isinstance(value, int):
-        return str(value)
+        return _integer(value)
     if isinstance(value, float):
         return _number(value)
     raise TypeError(f"Till: a value of type {type(value).__name__} is not a JSON value")
+
+
+def _integer(value: int) -> str:
+    """The integer as JavaScript writes it: it reads an integer that is not safe as a float."""
+    if abs(value) <= MAX_SAFE_INTEGER:
+        return str(value)
+    try:
+        return _number(float(value))
+    except OverflowError:
+        # JavaScript reads Infinity, and `JSON.stringify` writes it as null.
+        return "null"
 
 
 def _object_items(value: Mapping[Any, Any]) -> list[tuple[str, Any]]:
