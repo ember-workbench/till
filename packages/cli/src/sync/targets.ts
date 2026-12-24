@@ -4,6 +4,10 @@
 import type { Kind } from '@till-ts/core'
 import type { TargetModel } from '@till-ts/core/manifest'
 
+import { TargetError, call, readJson } from './http.js'
+
+export { TargetError }
+
 export interface SyncRecord {
   v: 1
   env: string
@@ -41,10 +45,6 @@ export interface TargetAdapter {
 
 export const RECORD = 'TILL_SYNC'
 
-export class TargetError extends Error {
-  override name = 'TargetError'
-}
-
 interface AdapterOptions {
   target: TargetModel
   /** The value of the target's `environments` map for this manifest environment. */
@@ -53,26 +53,6 @@ interface AdapterOptions {
   fetch: typeof fetch
   /** Seals a secret for GitHub (libsodium sealed box). */
   seal?: (value: string, publicKey: string) => Promise<string>
-}
-
-async function readJson(response: Response, what: string): Promise<unknown> {
-  const text = await response.text()
-  try {
-    return text ? JSON.parse(text) : undefined
-  } catch {
-    // The error of the parser shows a part of the text, and some answers hold values.
-    throw new TargetError(`${what}: the API gave an answer that is not JSON`)
-  }
-}
-
-async function call(
-  http: typeof fetch,
-  url: string,
-  init: RequestInit & { what: string },
-): Promise<unknown> {
-  const response = await http(url, init)
-  if (!response.ok) throw new TargetError(`${init.what}: the API answered ${response.status}`)
-  return readJson(response, init.what)
 }
 
 const parseRecord = (text: string | undefined): SyncRecord | null => {
