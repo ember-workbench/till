@@ -114,7 +114,10 @@ export function opError(result: RunResult, what: string): StoreError {
       'unavailable',
       'the 1Password CLI (op) is not installed. Install it, then run `op signin`',
     )
-  const known = OP_ERRORS.find(e => e.text.test(text))
+  // A name with one quotation mark breaks the pairs, and then the full text has the error.
+  const known =
+    OP_ERRORS.find(e => e.text.test(text)) ??
+    OP_ERRORS.find(e => e.text.test(result.stderr.toLowerCase()))
   if (known) return storeError(known.code, known.message(what))
   return storeError('unavailable', `op failed for ${what} (exit code ${result.code})`)
 }
