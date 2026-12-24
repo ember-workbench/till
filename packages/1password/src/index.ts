@@ -81,7 +81,8 @@ function defaultRunner(bin: string): OpRunner {
  * value can get into a message.
  */
 export function opError(result: RunResult, what: string): StoreError {
-  const text = result.stderr.toLowerCase()
+  // op writes the names of items and vaults in quotation marks. A name is not a text to match.
+  const text = result.stderr.toLowerCase().replace(/"[^"]*"/g, '""')
   if (result.code === 127 || text.includes('enoent'))
     return storeError(
       'unavailable',

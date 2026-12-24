@@ -233,6 +233,18 @@ describe('the 1Password provider', () => {
     })
   })
 
+  it('does not read the name of an item as a text of op', async () => {
+    const op = fakeOp({})
+    const raw = 'op://Unlock keys/Sign in with Apple/key'
+    expect((await onePassword({ run: op.run }).resolve(refs(raw), ctx)).get(raw)).toEqual({
+      ok: false,
+      error: {
+        code: 'not_found',
+        message: 'item "Sign in with Apple" in vault "Unlock keys": the item is not found',
+      },
+    })
+  })
+
   it('has no method that writes', () => {
     expect(Object.keys(onePassword()).sort()).toEqual([
       'describe',
