@@ -154,6 +154,19 @@ describe('guard 2: the build', () => {
     ])
   })
 
+  it('finds a read with optional chaining', () => {
+    const reads = findEnvReads(
+      `a = import.meta.env?.KEY\nb = process.env?.["KEY"]\nc = process?.env?.KEY\nd = process?.env.KEY`,
+      new Map([['KEY', 'secret']]),
+    )
+    expect(reads.map(r => [r.expression, r.line, r.column])).toEqual([
+      ['import.meta.env.KEY', 1, 5],
+      ['process.env.KEY', 2, 5],
+      ['process.env.KEY', 3, 5],
+      ['process.env.KEY', 4, 5],
+    ])
+  })
+
   it('does not look in node_modules', async () => {
     const root = app(`import { read } from 'lib'\nconsole.log(read())\n`)
     mkdirSync(join(root, 'node_modules', 'lib'), { recursive: true })

@@ -82,7 +82,7 @@ export function publicFromEnv(keys: KeyModel[], source: Record<string, string | 
 
 const SOURCE_FILE = /\.(m?[jt]sx?|c[jt]s|g[jt]s|vue|svelte|hbs)$/
 const ENV_READ =
-  /\b(import\.meta\.env|process\.env)(?:\.([A-Za-z_$][\w$]*)|\[\s*(['"`])([A-Za-z_$][\w$]*)\3\s*\])/g
+  /\b(import\.meta|process)(?:\?\.|\.)env(?:(?:\?\.|\.)([A-Za-z_$][\w$]*)|(?:\?\.)?\[\s*(['"`])([A-Za-z_$][\w$]*)\3\s*\])/g
 
 export interface EnvRead {
   expression: string
@@ -102,7 +102,7 @@ export function findEnvReads(code: string, kinds: ReadonlyMap<string, string>): 
     const before = code.slice(0, match.index)
     const line = before.split('\n').length
     reads.push({
-      expression: `${match[1]}.${key}`,
+      expression: `${match[1]}.env.${key}`,
       key,
       kind,
       line,
