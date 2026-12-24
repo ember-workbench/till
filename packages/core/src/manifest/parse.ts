@@ -1,7 +1,7 @@
 // Parses and checks `till.yml` (SPEC sections 2 to 5, 7, 11 to 13). Only the TypeScript core
 // reads the manifest. This file needs the `yaml` package; the main entry does not, so edge code
 // can import the manifest entry.
-import { parseDocument } from 'yaml'
+import { LineCounter, parseDocument } from 'yaml'
 
 import { parseValue } from '../references.js'
 import type { Kind, TypeName } from '../types.js'
@@ -284,13 +284,43 @@ function readKeys(raw: Raw | undefined, sets: EnvironmentSets): KeyModel[] {
 
 // The whole manifest.
 
+/**
+ * A message of the YAML parser with no text of the file: that text can be a secret. The parser
+ * puts it after a colon, or after the words of a bad escape.
+ */
+const withoutSource = (message: string) =>
+  message.replace(/(?<! ): [\s\S]*$/, '').replace(/^(Invalid escape sequence) [\s\S]*$/, '$1')
+
+const notYaml = (messages: string[]): { failure: ParseResult } => ({
+  failure: {
+    ok: false,
+    errors: messages.map(message => ({ code: 'E000', path: '', message })),
+  },
+})
+
 function readRoot(text: string): { root: RawMap } | { failure: ParseResult } {
-  const doc = parseDocument(text, { schema: 'failsafe', uniqueKeys: true })
-  if (doc.errors.length > 0) {
-    const errors = doc.errors.map(e => ({ code: 'E000', path: '', message: e.message }))
-    return { failure: { ok: false, errors } }
+  const lineCounter = new LineCounter()
+  const doc = parseDocument(text, {
+    schema: 'failsafe',
+    uniqueKeys: true,
+    lineCounter,
+    // The pretty form of a message shows the line of the file.
+    prettyErrors: false,
+  })
+  if (doc.errors.length > 0)
+    return notYaml(
+      doc.errors.map(e => {
+        const { line, col } = lineCounter.linePos(e.pos[0])
+        return `${withoutSource(e.message)} at line ${line}, column ${col}`
+      }),
+    )
+  let root: Raw
+  try {
+    root = doc.toJS() as Raw
+  } catch (error) {
+    // An alias with no anchor, or too many aliases.
+    return notYaml([withoutSource((error as Error).message)])
   }
-  const root = doc.toJS() as Raw
   if (!isMap(root))
     return {
       failure: {

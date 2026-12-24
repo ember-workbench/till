@@ -124,7 +124,7 @@ const EXPECTED: unknown[] = [
         code: 'E000',
         path: '',
         message:
-          'Flow sequence in block collection must be sufficiently indented and end with a ] at line 1, column 6:\n\na: [1\n     ^\n',
+          'Flow sequence in block collection must be sufficiently indented and end with a ] at line 1, column 6',
       },
     ],
   },
@@ -681,6 +681,46 @@ describe('parseManifest, the values that are not there', () => {
       'type',
       'optional',
       'values_by_env',
+    ])
+  })
+})
+
+describe('parseManifest, a file that is not YAML', () => {
+  const secret = (value: string) =>
+    parseManifest(K(`  A:\n    kind: secret\n    local: ${value}\n`)).errors
+
+  it('never shows the text of the file: a line can hold a secret', () => {
+    const values = [
+      '"sk_live_x',
+      '|sk_live_x',
+      '@sk_live_x',
+      '"a" sk_live_x',
+      '"\\qsk_live_x"',
+      '"\\U5k_live_x"',
+      '{sk_live_x',
+      '[sk_live_x',
+      'x: sk_live_x: y',
+      'x\n sk_live_x',
+      'x\n    local: sk_live_x',
+      '*sk_live_x',
+    ]
+    for (const value of values) {
+      const errors = secret(value)
+      expect(errors.length, value).toBeGreaterThan(0)
+      expect(new Set(errors.map(e => e.code)), value).toEqual(new Set(['E000']))
+      expect(JSON.stringify(errors), value).not.toMatch(/k_live|sk_|5k/)
+    }
+  })
+
+  it('says what is wrong, and where', () => {
+    const message = (value: string) => secret(value).map(e => e.message)
+    expect(message('|sk_live_x')).toEqual([
+      'Block scalar header includes extra characters at line 9, column 13',
+    ])
+    expect(message('"\\qsk_live_x"')).toEqual(['Invalid escape sequence at line 9, column 13'])
+    expect(message('{a b: [1 2: 3}')[0]).toMatch(/ at line \d+, column \d+$/)
+    expect(message('*sk_live_x')).toEqual([
+      'Unresolved alias (the anchor must be set before the alias)',
     ])
   })
 })
