@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve as resolvePath } from 'node:path'
 
 import type { ScanFind, ScanSecret } from '@till-ts/core'
 import { MIN_SCAN_LENGTH, scanText } from '@till-ts/core'
-import type { Language } from '@till-ts/core/manifest'
+import type { KeyResult, Language } from '@till-ts/core/manifest'
 import { GENERATORS, parseManifest, resolveEnvironment } from '@till-ts/core/manifest'
 
 import type { Deps, Loaded, Parsed } from '../context.js'
@@ -91,14 +91,23 @@ export function scanDirectory(dir: string, secrets: ScanSecret[], base = dir): S
   return finds
 }
 
+/** The secret values for the scan, and the keys whose store gave an error. */
+interface SecretValues {
+  secrets: ScanSecret[]
+  unread: KeyResult[]
+}
+
 /** The secret values that the scan looks for: from the env under `till run`, else from the stores. */
-async function secretsToScan(deps: Deps, loaded: Loaded, args: Parsed): Promise<ScanSecret[]> {
+async function secretsToScan(deps: Deps, loaded: Loaded, args: Parsed): Promise<SecretValues> {
   const secretKeys = loaded.manifest.keys.filter(k => k.kind === 'secret')
   // Under `till run` the values are in the env already: no store is read again.
   if (args.flags.has('from-env') || deps.env.TILL_RUN === '1')
-    return secretKeys
-      .filter(k => deps.env[k.name] !== undefined)
-      .map(k => ({ key: k.name, value: deps.env[k.name]! }))
+    return {
+      secrets: secretKeys
+        .filter(k => deps.env[k.name] !== undefined)
+        .map(k => ({ key: k.name, value: deps.env[k.name]! })),
+      unread: [],
+    }
   const chosen = chooseEnv(deps, loaded, args.values.get('env'))
   const result = await resolveEnvironment(
     loaded.manifest,
@@ -107,7 +116,28 @@ async function secretsToScan(deps: Deps, loaded: Loaded, args: Parsed): Promise<
     chosen.context,
     { keys: secretKeys.map(k => k.name) },
   )
-  return result.keys.filter(r => r.raw !== undefined).map(r => ({ key: r.key.name, value: r.raw! }))
+  return {
+    secrets: result.keys
+      .filter(r => r.raw !== undefined)
+      .map(r => ({ key: r.key.name, value: r.raw! })),
+    unread: result.keys.filter(r => r.status === 'error'),
+  }
+}
+
+/** Says which values the scan does not look for: the short ones, and those with a store error. */
+function printGaps(deps: Deps, short: number, unread: KeyResult[]): void {
+  const it = (n: number) => (n === 1 ? 'it' : 'them')
+  if (short > 0)
+    deps.stderr.write(
+      `[till] ${plural(short, 'secret value')} ${short === 1 ? 'is' : 'are'} shorter than ${MIN_SCAN_LENGTH} characters. The scan does not look for ${it(short)}.\n`,
+    )
+  if (unread.length === 0) return
+  const s = style(deps.stderr, deps.env)
+  deps.stderr.write(
+    `[till] ${plural(unread.length, 'secret value')} cannot be read, so the scan did not look for ${it(unread.length)}:\n`,
+  )
+  for (const r of unread)
+    deps.stderr.write(`  ${s.bad} ${r.key.name}  ${r.error?.message ?? 'no value'}\n`)
 }
 
 function printFinds(deps: Deps, dir: string, finds: ScanFind[]): void {
@@ -134,12 +164,13 @@ export async function scan(argv: string[], deps: Deps): Promise<number> {
   if (!existsSync(root) || !statSync(root).isDirectory())
     throw new UsageError(`${dir} is not a directory`, 1)
   const loaded = loadManifest(deps, args.values.get('manifest'))
-  const secrets = await secretsToScan(deps, loaded, args)
+  const { secrets, unread } = await secretsToScan(deps, loaded, args)
   const checked = secrets.filter(s => s.value.length >= MIN_SCAN_LENGTH)
+  printGaps(deps, secrets.length - checked.length, unread)
   const finds = scanDirectory(root, checked)
   if (finds.length === 0) {
     deps.stdout.write(`[till] scan of ${dir}: ${plural(checked.length, 'secret value')}, 0 found\n`)
-    return 0
+    return unread.length > 0 ? 1 : 0
   }
   printFinds(deps, dir, finds)
   return 1

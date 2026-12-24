@@ -1417,6 +1417,36 @@ describe('till scan, in more detail', () => {
     expect(w.out.text).toContain('0 secret values, 0 found')
   })
 
+  it('fails when a store does not give a secret value, and names the key', async () => {
+    await build('const mode = "hosted"')
+    const w = world()
+    delete SECRETS['aws-sm://acme/app#stripe']
+    try {
+      expect(await main(['scan', 'dist', '-e', 'production'], w.deps)).toBe(1)
+    } finally {
+      SECRETS['aws-sm://acme/app#stripe'] = stripe
+    }
+    expect(w.out.text).toBe('[till] scan of dist: 1 secret value, 0 found\n')
+    expect(w.err.text).toBe(
+      '[till] 1 secret value cannot be read, so the scan did not look for it:\n' +
+        '  ✗ STRIPE_SECRET_KEY  aws-sm://acme/app#stripe is not in the store\n',
+    )
+  })
+
+  it('says that it does not look for a short value', async () => {
+    await build('const k = "abc"')
+    const w = world({ STRIPE_SECRET_KEY: 'abc', DATABASE_URL: 'abc' })
+    expect(await main(['scan', 'dist', '--from-env'], w.deps)).toBe(0)
+    expect(w.err.text).toBe(
+      '[till] 2 secret values are shorter than 8 characters. The scan does not look for them.\n',
+    )
+    const one = world({ STRIPE_SECRET_KEY: 'abc' })
+    expect(await main(['scan', 'dist', '--from-env'], one.deps)).toBe(0)
+    expect(one.err.text).toContain(
+      '1 secret value is shorter than 8 characters. The scan does not look for it.',
+    )
+  })
+
   it('names the form of a value that is not plain text', async () => {
     await build(
       `const k = "${encodeURIComponent('postgres://app:hunter2-long-password@db.internal:5432/app')}"`,
