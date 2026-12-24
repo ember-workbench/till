@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -162,6 +164,26 @@ function world(env: Record<string, string> = {}, routes: Record<string, unknown>
   }
   return { deps, out, err, aws, op, fetched, spawned, all: () => out.text + err.text }
 }
+
+/** A port that nothing listens on now. */
+async function freePort(): Promise<number> {
+  const server = createServer()
+  await new Promise<void>(resolve => server.listen(0, resolve))
+  const { port } = server.address() as AddressInfo
+  await new Promise(resolve => server.close(resolve))
+  return port
+}
+
+/** Sends a body to a local port, and gives the status of the answer. */
+const post = (port: number, body: string) =>
+  new Promise<number | undefined>((resolve, reject) => {
+    const sent = request({ port, method: 'POST' }, answer => {
+      answer.resume()
+      resolve(answer.statusCode)
+    })
+    sent.on('error', reject)
+    sent.end(body)
+  })
 
 const noValueIn = (text: string) => {
   for (const value of Object.values(SECRETS).filter(v => v.length >= 8))
@@ -980,6 +1002,23 @@ describe('till watch', () => {
     expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(1)
     expect(w.err.text).toMatch(/✗ \w+Error: .*500/)
     expect(w.out.text).not.toContain('sent')
+  })
+})
+
+describe('the store events of till watch', () => {
+  it('refuses an event with a large body', async () => {
+    const w = world()
+    const port = await freePort()
+    w.deps.sleep = () =>
+      new Promise((_, reject) => setTimeout(() => reject(new Error('stop')), 200))
+    const running = main(
+      ['watch', '-e', 'production', '--dry-run', '--listen', String(port)],
+      w.deps,
+    )
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(await post(port, 'x'.repeat(2 * 1024 * 1024))).toBe(413)
+    expect(await post(port, '[]')).toBe(204)
+    expect(await running).toBe(1)
   })
 })
 

@@ -1,6 +1,7 @@
 // `till watch [-e ENV] [--once] [--listen PORT]`: the watcher of live updates (ADR-0002). It
 // reads versions at the interval of `live`, and at once when a store event arrives on the
 // listen port (EventBridge API destinations, Pub/Sub push, Event Grid webhooks).
+import type { IncomingMessage } from 'node:http'
 import { createServer } from 'node:http'
 
 import { createPublisher, createWatcher } from '@till-ts/dovetail'
@@ -42,12 +43,26 @@ export function eventReply(body: string): Reply {
   return { status: 204 }
 }
 
+/** The largest body of a store event. The body of a real event is a few kilobytes. */
+const MAX_BODY = 1024 * 1024
+
+/** The body of a request, or `undefined` when it is too large. */
+function readBody(request: IncomingMessage, done: (body: string | undefined) => void): void {
+  let body = ''
+  request.on('data', chunk => {
+    if (body.length <= MAX_BODY) body += chunk
+  })
+  request.on('end', () => done(body.length <= MAX_BODY ? body : undefined))
+}
+
 /** Listens for store events. Each event that is not a validation calls `wake`. */
 function listenForEvents(port: string, wake: () => void): void {
   const server = createServer((request, response) => {
-    let body = ''
-    request.on('data', chunk => (body += chunk))
-    request.on('end', () => {
+    readBody(request, body => {
+      if (body === undefined) {
+        response.writeHead(413).end()
+        return
+      }
       const reply = eventReply(body)
       if (reply.status === 200) {
         response.writeHead(200, { 'Content-Type': 'application/json' }).end(reply.json)
