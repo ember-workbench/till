@@ -179,16 +179,36 @@ export function guess(name: string, value: string): Guess {
   return { name, kind, type }
 }
 
+const DOTENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)?\s*$/
+// The start of a line with a key in capitals. A line of a PEM key can also end with `=`.
+const DOTENV_KEY = /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=(?!=?$)/
+const QUOTED = /^(["'])([\s\S]*?)\1\s*(?:#.*)?$/
+
+/** The value of a quoted text and the count of the next lines that it uses, or `undefined`. */
+function readQuoted(first: string, next: string[]): { value: string; used: number } | undefined {
+  if (!/^["']/.test(first)) return undefined
+  let text = first
+  for (let used = 0; used <= next.length; used++) {
+    const match = QUOTED.exec(text)
+    if (match) return { value: match[2]!, used }
+    // A new key starts here: the quotation mark did not start a value of more than one line.
+    if (used < next.length && DOTENV_KEY.test(next[used]!)) return undefined
+    text += `\n${next[used]}`
+  }
+  return undefined
+}
+
 /** The names and the values of a .env file. */
 export function parseDotenv(text: string): [string, string][] {
   const out: [string, string][] = []
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)?\s*$/.exec(line)
+  const lines = text.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const match = DOTENV_LINE.exec(lines[i]!)
     if (!match) continue
-    let value = match[2] ?? ''
-    if (/^".*"$/.test(value) || /^'.*'$/.test(value)) value = value.slice(1, -1)
-    else value = value.replace(/\s+#.*$/, '')
-    out.push([match[1]!, value])
+    const first = match[2] ?? ''
+    const quoted = readQuoted(first, lines.slice(i + 1))
+    out.push([match[1]!, quoted ? quoted.value : first.replace(/\s+#.*$/, '')])
+    i += quoted?.used ?? 0
   }
   return out
 }

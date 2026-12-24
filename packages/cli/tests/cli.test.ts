@@ -1592,3 +1592,30 @@ describe('till init and a secret with a name that does not say so', () => {
     expect(w.out.text).toContain('9 secrets now have a reference')
   })
 })
+
+describe('parseDotenv, the quotation marks', () => {
+  it('removes the marks before a comment, and reads a value of more than one line', () => {
+    const text = [
+      'A="sk_live_x" # the key',
+      `B='b # c' # d`,
+      'C="-----BEGIN KEY-----',
+      'MIIabc==',
+      '-----END KEY-----"',
+      'D="a"b"',
+      'E="open',
+      'F=f',
+      `G=it's # g`,
+      'H=""',
+    ].join('\n')
+    expect(parseDotenv(text)).toEqual([
+      ['A', 'sk_live_x'],
+      ['B', 'b # c'],
+      ['C', '-----BEGIN KEY-----\nMIIabc==\n-----END KEY-----'],
+      ['D', 'a"b'],
+      ['E', '"open'],
+      ['F', 'f'],
+      ['G', "it's"],
+      ['H', ''],
+    ])
+  })
+})
