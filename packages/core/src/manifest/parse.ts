@@ -38,7 +38,7 @@ function readEnvironmentField(
     if (value !== 'true' && value !== 'false')
       report.fail('E011', `${path}.local`, 'local must be true or false')
     env.local = value === 'true'
-  } else if (!(field in ENV_FIELDS)) {
+  } else if (!Object.hasOwn(ENV_FIELDS, field)) {
     report.fail('E011', `${path}.${field}`, `unknown environment field "${field}"`)
   } else if (isTextMap(value, ENV_FIELDS[field]!))
     (env as unknown as Record<string, unknown>)[field] = value
@@ -222,7 +222,7 @@ function checkMissingValues(key: KeyModel, input: KeyInput, sets: EnvironmentSet
   const hasDefault = input.raw.default !== undefined && input.raw.default !== null
   if (!KINDS.includes(input.kind as Kind) || hasDefault || key.optional) return
   for (const env of sets.environments) {
-    const value = input.raw[env.name]
+    const value = Object.hasOwn(input.raw, env.name) ? input.raw[env.name] : null
     if (value === undefined || value === null)
       sets.report.fail(
         'E029',

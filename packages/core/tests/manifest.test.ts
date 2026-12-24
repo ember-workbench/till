@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseManifest } from '../src/manifest/index.js'
+import { parseManifest, sourceOf } from '../src/manifest/index.js'
 
 const E = 'version: 1\nenvironments:\n  local:\n    local: true\n  production:\n'
 const K = (body: string) => `${E}keys:\n${body}`
@@ -722,5 +722,32 @@ describe('parseManifest, a file that is not YAML', () => {
     expect(message('*sk_live_x')).toEqual([
       'Unresolved alias (the anchor must be set before the alias)',
     ])
+  })
+})
+
+describe('parseManifest, a name of Object.prototype', () => {
+  const problems = (yaml: string) => parseManifest(yaml).errors.map(e => `${e.code} ${e.path}`)
+
+  it('is not a field of an environment', () => {
+    for (const value of ['x', '{ a: b }'])
+      expect(
+        problems(`version: 1\nenvironments:\n  a:\n    constructor: ${value}\nkeys: {}\n`),
+      ).toEqual(['E011 environments.a.constructor'])
+  })
+
+  it('is not a target', () => {
+    const live = `live:\n  publish: neon\n  url: ws://x\n  sync_on_change: [toString]\n`
+    const targets = 'targets:\n  h: { type: heroku, token: env:T, environments: { local: a } }\n'
+    expect(problems(`${E}keys: {}\n${targets}${live}`)).toEqual(['E050 live.sync_on_change'])
+  })
+
+  it('can be the name of an environment', () => {
+    const yaml = 'version: 1\nenvironments:\n  constructor: {}\nkeys:\n  A:\n    kind: public\n'
+    expect(problems(yaml)).toEqual(['E029 keys.A.constructor'])
+    const result = parseManifest(`${yaml}    default: x\n`)
+    expect(result.ok && sourceOf(result.manifest.keys[0]!, 'constructor')).toEqual({
+      type: 'default',
+      value: 'x',
+    })
   })
 })

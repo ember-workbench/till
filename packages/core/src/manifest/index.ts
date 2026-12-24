@@ -37,7 +37,8 @@ export type SourceModel =
 
 /** Where the value of a key in an environment comes from (SPEC section 4). */
 export function sourceOf(key: KeyModel, environment: string): SourceModel {
-  const value = key.values_by_env[environment]
+  const values = key.values_by_env
+  const value = Object.hasOwn(values, environment) ? values[environment] : undefined
   if (value) return value
   if (key.default !== undefined) return { type: 'default', value: key.default }
   return { type: 'none' }
