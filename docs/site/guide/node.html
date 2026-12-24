@@ -178,7 +178,10 @@ env.on('change', () =&gt; {
 </p>
 <p>A notice gets to <code>env</code> in one of two ways:</p>
 <pre><code>// Give each message of the room till/&lt;env&gt;/servers to the env.
-dovetail.subscribe(noticeRoom(env.environment), message =&gt; env.applyNotice(message))
+// It rejects when the new value has the wrong type, and the env keeps the old value.
+dovetail.subscribe(noticeRoom(env.environment), message =&gt;
+  env.applyNotice(message).catch(error =&gt; console.error(error.message)),
+)
 
 // Or, with no Dovetail client, read the versions at an interval.
 const env = await load(manifest, { watch: { interval: 60_000 } })</code></pre>

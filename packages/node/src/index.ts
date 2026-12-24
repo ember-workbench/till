@@ -335,7 +335,14 @@ function startWatch(session: Session, watch: NonNullable<LoadOptions['watch']>):
   // A store that does not answer: keep the old values, and try at the next tick.
   const ignore = () => undefined
   const read = async (keys: string[]) => {
-    if (keys.length > 0) await refreshSession(session, keys).catch(ignore)
+    if (keys.length === 0) return
+    try {
+      await refreshSession(session, keys)
+    } catch {
+      // One key that fails must not stop the others, so read each key alone.
+      if (keys.length > 1)
+        for (const key of keys) await refreshSession(session, [key]).catch(ignore)
+    }
   }
   const tick = async () => {
     const now = await versionsOnly().catch(ignore)

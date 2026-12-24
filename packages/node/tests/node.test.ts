@@ -28,6 +28,7 @@ import {
   load,
   publicValues,
   tillPublicJson,
+  type LoadOptions,
 } from '../src/index.js'
 import { sendIndex, tillPublic as expressPublic } from '../src/express.js'
 import { tillPublic as fastifyPublic } from '../src/fastify.js'
@@ -452,7 +453,7 @@ keys:
   PORT: { kind: server, type: int, default: 80, prod: 'aws-sm://port' }
   NAME: { kind: server, prod: 'aws-sm://name' }
 `
-  const start = async (port: string) => {
+  const start = async (port: string, options: LoadOptions = {}) => {
     const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
     writeFileSync(join(dir, 'till.yml'), yaml)
     const aws = store({
@@ -464,6 +465,7 @@ keys:
       source: {},
       cwd: dir,
       providers: { 'aws-sm': aws.provider },
+      ...options,
     })
     return { aws, env }
   }
@@ -485,6 +487,32 @@ keys:
     aws.data['aws-sm://port'] = { value: '9090', version: 'v2' }
     expect((await env.refresh(['PORT'])).map(c => c.key)).toEqual(['PORT'])
     expect(env.PORT).toBe(9090)
+  })
+
+  it.each([
+    ['has a value of the wrong type', { value: 'bad', version: 'v2' }],
+    // The store describes the key, but it does not give the value.
+    ['cannot be read', { value: undefined as unknown as string, version: 'v2' }],
+  ])('does not stop the watch of the other keys when one key %s', async (_case, port) => {
+    const { aws, env: loading } = await start('8080', { watch: { interval: 5 } })
+    const env = await loading
+    const changed = new Promise<string[]>(resolve =>
+      env.on('change', c => resolve(c.map(x => x.key))),
+    )
+    if (port.value === undefined) {
+      const { resolve } = aws.provider
+      aws.provider.resolve = async (refs, context) => {
+        const found = await resolve(refs, context)
+        if (found.has('aws-sm://port'))
+          found.set('aws-sm://port', { ok: false, error: storeError('access_denied', 'x') })
+        return found
+      }
+    }
+    aws.data['aws-sm://port'] = port
+    aws.data['aws-sm://name'] = { value: 'b', version: 'v2' }
+    expect(await changed).toEqual(['NAME'])
+    expect([env.NAME, env.PORT]).toEqual(['b', 8080])
+    env.close()
   })
 })
 
