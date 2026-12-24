@@ -1217,6 +1217,78 @@ describe('till run --watch', () => {
     )
   })
 
+  it('says when the command cannot start, and gives the exit code of a shell', async () => {
+    for (const [code, expected] of [
+      ['ENOENT', 127],
+      ['EACCES', 126],
+    ] as const) {
+      const w = world()
+      const children = livingChildren(w)
+      const started = main(['run', '-e', 'production', '--quiet', '--', 'nope'], w.deps)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      children[0]!.emit('error', Object.assign(new Error(`spawn nope ${code}`), { code }))
+      expect(await started).toBe(expected)
+      expect(w.err.text).toBe(`till run: nope cannot start (${code})\n`)
+    }
+  })
+
+  it('does not end when a signal cannot reach a command that runs', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const started = main(['run', '-e', 'production', '--', 'node'], w.deps)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const child = children[0]! as Child & { pid?: number }
+    child.pid = 7
+    child.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' }))
+    child.emit('exit', 5, null)
+    expect(await started).toBe(5)
+  })
+
+  it('reads the values again at the next interval after a store error', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    sleeps(w, n => {
+      if (n === 1) {
+        changeDatabase(w)
+        delete SECRETS['aws-sm://acme/app#stripe']
+      }
+      if (n === 2) SECRETS['aws-sm://acme/app#stripe'] = 'sk_live_51HxQabcdefghijklmnop'
+      if (n === 4) children[1]!.emit('exit', 0, null)
+      if (n > 8) children[0]!.emit('exit', 9, null)
+    })
+    try {
+      expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
+    } finally {
+      SECRETS['aws-sm://acme/app#stripe'] = 'sk_live_51HxQabcdefghijklmnop'
+    }
+    expect(w.spawned).toHaveLength(2)
+    expect(w.err.text).toContain('Till: DATABASE_URL changed. Restart node')
+  })
+
+  it('does not restart for a key that the store did not describe one time', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const describe = w.aws.provider.describe
+    let failing = false
+    w.aws.provider.describe = async (references, context) => {
+      const answers = await describe(references, context)
+      if (failing)
+        answers.set('aws-sm://acme/app#stripe', {
+          ok: false,
+          error: storeError('unavailable', 'x'),
+        })
+      return answers
+    }
+    const changed = () => w.err.text.match(/Till: .* changed/g)
+    sleeps(w, n => {
+      failing = n === 1
+      if (n === 1) changeDatabase(w)
+      if (n === 4) children.at(-1)!.emit('exit', 0, null)
+    })
+    expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
+    expect(changed()).toEqual(['Till: DATABASE_URL changed'])
+  })
+
   it('does nothing when no version changes', async () => {
     const w = world()
     const children = livingChildren(w)

@@ -199,8 +199,11 @@ async function restart(ctx: RunContext, state: RunState, changed: string[]): Pro
   void follow(state, state.child)
 }
 
-/** Runs the `--on-change` command, or restarts the child, with the values that changed. */
-async function reload(ctx: RunContext, state: RunState, changed: string[]): Promise<void> {
+/**
+ * Runs the `--on-change` command, or restarts the child, with the values that changed. It gives
+ * false when a store did not give a value: the next interval tries again.
+ */
+async function reload(ctx: RunContext, state: RunState, changed: string[]): Promise<boolean> {
   const { deps, chosen, say } = ctx
   const fresh = await resolveEnvironment(
     chosen.manifest,
@@ -212,16 +215,20 @@ async function reload(ctx: RunContext, state: RunState, changed: string[]): Prom
     say(
       `Till: ${changed.join(', ')} changed, but ${summary(fresh)} The command keeps the old values.`,
     )
-    return
+    return !fresh.keys.some(k => k.status === 'error')
   }
   state.result = fresh
-  if (!ctx.onChange) return restart(ctx, state, changed)
+  if (!ctx.onChange) {
+    await restart(ctx, state, changed)
+    return true
+  }
   say(`Till: ${changed.join(', ')} changed. Run ${ctx.onChange}.`)
   await exited(launch(ctx, fresh, { command: ctx.onChange, args: [], shell: true }))
+  return true
 }
 
 async function watchVersions(ctx: RunContext, state: RunState): Promise<void> {
-  let versions = versionsOf(await describe(ctx))
+  let versions = (await readVersions(ctx)) ?? versionsOf(state.result)
   while (!state.stop) {
     await ctx.deps.sleep(ctx.interval)
     if (state.stop) return
@@ -229,8 +236,8 @@ async function watchVersions(ctx: RunContext, state: RunState): Promise<void> {
     if (!next) continue
     const changed = changedKeys(versions, next)
     if (changed.length === 0) continue
-    versions = next
-    await reload(ctx, state, changed)
+    // A key that the store did not describe keeps its old version.
+    if (await reload(ctx, state, changed)) versions = new Map([...versions, ...next])
   }
 }
 
