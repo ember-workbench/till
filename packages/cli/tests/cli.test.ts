@@ -914,7 +914,7 @@ describe('till watch', () => {
     const w = world()
     expect(await main(['watch', '-e', 'production', '--once', '--dry-run'], w.deps)).toBe(0)
     expect(w.out.text).toBe(
-      `till watch · production · dry run · ${HEADER}  ✓ 4 versions read. Public config sent.\n`,
+      `till watch · production · dry run · ${HEADER}  ✓ 4 versions read. Dry run: nothing sent.\n`,
     )
     expect(w.fetched).toHaveLength(0)
   })
@@ -963,10 +963,23 @@ describe('till watch', () => {
   it('prints the error of a poll, and goes on', async () => {
     writeManifest(live())
     const w = world({ LIVE_TOKEN: 'tok' })
+    let sleeps = 0
+    w.deps.sleep = async () => {
+      if (++sleeps === 3) throw new Error('stop')
+    }
     w.deps.fetch = (async () => new Response('', { status: 500 })) as typeof fetch
-    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(0)
+    expect(await main(['watch', '-e', 'production'], w.deps)).toBe(1)
+    expect(sleeps).toBe(3)
     expect(w.err.text).toMatch(/✗ \w+Error: .*500/)
-    expect(w.out.text).toContain('versions read')
+  })
+
+  it('fails with --once when the poll fails, and does not say that it sent', async () => {
+    writeManifest(live())
+    const w = world({ LIVE_TOKEN: 'tok' })
+    w.deps.fetch = (async () => new Response('', { status: 500 })) as typeof fetch
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(1)
+    expect(w.err.text).toMatch(/✗ \w+Error: .*500/)
+    expect(w.out.text).not.toContain('sent')
   })
 })
 

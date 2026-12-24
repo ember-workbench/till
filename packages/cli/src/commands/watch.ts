@@ -87,14 +87,16 @@ function banner(chosen: Chosen): string {
   return `till watch · ${chosen.environment.name} · ${publish} · versions only, no secret value is read`
 }
 
-/** A poll that prints the error of a failed poll, and does not stop the watcher. */
+/** A poll that prints the error of a failed poll. It gives false then, and the watcher goes on. */
 function pollWith(deps: Deps, watcher: ReturnType<typeof createWatcher>) {
   const s = style(deps.stdout, deps.env)
   return async () => {
     try {
       await watcher.poll()
+      return true
     } catch (error) {
       deps.stderr.write(`  ${s.bad} ${(error as Error).name}: ${(error as Error).message}\n`)
+      return false
     }
   }
 }
@@ -122,9 +124,12 @@ export async function watch(argv: string[], deps: Deps): Promise<number> {
 
   say(banner(chosen))
   const poll = pollWith(deps, watcher)
-  await poll()
-  say(`  ${s.ok} ${watcher.versions().size} versions read. Public config sent.`)
-  if (args.flags.has('once')) return 0
+  const sent = await poll()
+  if (sent) {
+    const what = args.flags.has('dry-run') ? 'Dry run: nothing sent.' : 'Public config sent.'
+    say(`  ${s.ok} ${watcher.versions().size} versions read. ${what}`)
+  }
+  if (args.flags.has('once')) return sent ? 0 : 1
 
   let wake: (() => void) | undefined
   const port = args.values.get('listen')
