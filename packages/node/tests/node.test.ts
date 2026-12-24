@@ -657,6 +657,15 @@ describe('the public config', () => {
     expect(await c.res.text()).toContain('pk_live_123')
   })
 
+  it('gives back a response with no body', async () => {
+    const env = await load(manifest, { source: SOURCE })
+    const response = new Response(null, {
+      status: 304,
+      headers: { 'content-type': 'text/html' },
+    })
+    expect(await injectPublicResponse(response, env)).toBe(response)
+  })
+
   it('gives a NestJS middleware class', async () => {
     const env = await load(manifest, { source: SOURCE })
     const Middleware = TillPublicMiddleware(env)

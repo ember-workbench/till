@@ -452,7 +452,8 @@ export const hasPublicTag = (html: string) => TAG.test(html)
 
 /** Fills the tag in a fetch Response with an HTML body (Hono, React Router, a Worker in Node). */
 export async function injectPublicResponse(response: Response, env: object): Promise<Response> {
-  if (!/text\/html/i.test(response.headers.get('content-type') ?? '')) return response
+  if (!response.body || !/text\/html/i.test(response.headers.get('content-type') ?? ''))
+    return response
   const html = await response.text()
   const headers = new Headers(response.headers)
   headers.delete('content-length')
