@@ -146,8 +146,12 @@ export async function scan(argv: string[], deps: Deps): Promise<number> {
 }
 
 const SECRET_WORDS =
-  /(SECRET|PASSWORD|PASSWD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|_KEY$|^DATABASE_URL$|_DSN$|AUTH)/
+  /(SECRET|PASS|PWD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|_KEY$|^DATABASE_URL$|_DSN$|AUTH)/
 const PUBLIC_WORDS = /(PUBLIC|PUBLISHABLE|^VITE_|^NEXT_PUBLIC_|^EMBER_)/
+
+// A password in a URL, a private key, a JWT, and the prefixes of the keys of common services.
+const SECRET_VALUE =
+  /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]*:[^/\s@]+@|^-----BEGIN |^eyJ|^(sk|rk|whsec)[_-]|^gh[a-z]_|^github_pat_|^glpat-|^xox[a-z]-|^A[KS]IA|^AIza/i
 
 export interface Guess {
   name: string
@@ -155,9 +159,16 @@ export interface Guess {
   type: 'string' | 'int' | 'bool' | 'url'
 }
 
+function guessKind(name: string, value: string): Guess['kind'] {
+  // A value that looks like a secret wins: `till init` writes the other values to till.yml.
+  if (SECRET_VALUE.test(value)) return 'secret'
+  if (PUBLIC_WORDS.test(name)) return 'public'
+  return SECRET_WORDS.test(name) ? 'secret' : 'server'
+}
+
 /** A first guess of the kind and the type of an env var, from its name and its value. */
 export function guess(name: string, value: string): Guess {
-  const kind = PUBLIC_WORDS.test(name) ? 'public' : SECRET_WORDS.test(name) ? 'secret' : 'server'
+  const kind = guessKind(name, value)
   const type = /^-?[0-9]+$/.test(value)
     ? 'int'
     : /^(true|false)$/i.test(value)

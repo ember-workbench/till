@@ -1565,3 +1565,30 @@ describe('an answer or a token that is not good', () => {
     )
   })
 })
+
+describe('till init and a secret with a name that does not say so', () => {
+  it('writes no value that looks like a secret', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'till-init-'))
+    const w = world()
+    w.deps.cwd = folder
+    const secrets = {
+      SMTP_PASS: 'hunter2',
+      DB_PWD: 'hunter2',
+      REDIS_URL: 'redis://:hunter2@cache:6379',
+      MONGO_URI: 'mongodb://app:hunter2@db/app',
+      STRIPE_SK: 'sk_live_hunter2',
+      GH: 'ghp_hunter2',
+      AWS_ID: 'AKIAHUNTER2',
+      SESSION: 'eyJhbGciOiJIUzI1NiJ9.hunter2',
+      CERT: '-----BEGIN PRIVATE KEY-----hunter2',
+    }
+    const settings = { API_HOST: 'https://api.acme.test', EMAIL_URL: 'https://x.test/a@b' }
+    const entries = Object.entries({ ...secrets, ...settings })
+    writeFileSync(join(folder, '.env'), entries.map(([k, v]) => `${k}=${v}\n`).join(''))
+    expect(await main(['init', '--from', '.env'], w.deps)).toBe(0)
+    const text = readFileSync(join(folder, 'till.yml'), 'utf8')
+    expect(text + w.all()).not.toMatch(/hunter2/i)
+    expect(text).toContain('default: https://api.acme.test')
+    expect(w.out.text).toContain('9 secrets now have a reference')
+  })
+})
