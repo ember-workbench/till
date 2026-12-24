@@ -109,6 +109,9 @@ interface KeyType {
   values?: string[]
 }
 
+const isUniqueTexts = (v: Raw | undefined): v is string[] =>
+  isList(v) && v.length > 0 && v.every(isText) && new Set(v).size === v.length
+
 function readEnumValues(input: KeyInput, type: Raw, report: Report): KeyType {
   const { raw, path } = input
   if (raw.values === undefined) {
@@ -120,17 +123,9 @@ function readEnumValues(input: KeyInput, type: Raw, report: Report): KeyType {
     report.fail('E024', `${path}.values`, 'values is only for an enum key')
     return { type, ok: true }
   }
-  const list = raw.values
-  if (
-    !isList(list) ||
-    list.length === 0 ||
-    !list.every(isText) ||
-    new Set(list).size !== list.length
-  ) {
-    report.fail('E023', `${path}.values`, 'an enum needs a list of unique strings')
-    return { type, ok: false }
-  }
-  return { type, ok: true, values: list as string[] }
+  if (isUniqueTexts(raw.values)) return { type, ok: true, values: raw.values }
+  report.fail('E023', `${path}.values`, 'an enum needs a list of unique strings')
+  return { type, ok: false }
 }
 
 function readKeyType(input: KeyInput, report: Report): KeyType {
@@ -185,6 +180,17 @@ function readEnvironmentValue(
     return undefined
   }
   if (!sets.valid.has(field) || value === null) return undefined
+  return readValue(input, [field, value], sets)
+}
+
+/** The reference or the literal of a value in a valid environment. */
+function readValue(
+  input: KeyInput,
+  [field, value]: [string, Raw],
+  sets: EnvironmentSets,
+): ValueModel | undefined {
+  const { report } = sets
+  const path = `${input.path}.${field}`
   if (!isText(value)) {
     report.fail('E028', path, 'a value must be a reference or a literal')
     return undefined
@@ -217,13 +223,15 @@ function checkSecretLiteral(input: KeyInput, field: string, sets: EnvironmentSet
   )
 }
 
+const hasValue = (raw: RawMap, field: string): boolean =>
+  Object.hasOwn(raw, field) && raw[field] !== null
+
 function checkMissingValues(key: KeyModel, input: KeyInput, sets: EnvironmentSets) {
   // A key with a bad kind, or with a default (valid or not), has its own error already.
-  const hasDefault = input.raw.default !== undefined && input.raw.default !== null
+  const hasDefault = hasValue(input.raw, 'default')
   if (!KINDS.includes(input.kind as Kind) || hasDefault || key.optional) return
   for (const env of sets.environments) {
-    const value = Object.hasOwn(input.raw, env.name) ? input.raw[env.name] : null
-    if (value === undefined || value === null)
+    if (!hasValue(input.raw, env.name))
       sets.report.fail(
         'E029',
         `${input.path}.${env.name}`,

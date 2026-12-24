@@ -196,6 +196,23 @@ function coerceResult(result: KeyResult): void {
   }
 }
 
+/** The result of each key, in order, with the strings and the typed values of the good keys. */
+async function readResults(run: Run) {
+  const results: KeyResult[] = []
+  const envVars: Record<string, string> = {}
+  const values: Record<string, unknown> = {}
+  for (const { key, source } of run.sources) {
+    const result = await readSource(source, key, run.answers)
+    if (result.status === 'ok') coerceResult(result)
+    if (result.status === 'ok' && result.raw !== undefined) {
+      envVars[key.name] = result.raw
+      values[key.name] = result.value
+    }
+    results.push(result)
+  }
+  return { results, envVars, values }
+}
+
 /**
  * Resolves the keys of one environment.
  */
@@ -215,18 +232,7 @@ export async function resolveEnvironment(
   )
   run.stores.sort((a, b) => a.name.localeCompare(b.name))
 
-  const results: KeyResult[] = []
-  const envVars: Record<string, string> = {}
-  const values: Record<string, unknown> = {}
-  for (const { key, source } of sources) {
-    const result = await readSource(source, key, run.answers)
-    if (result.status === 'ok') coerceResult(result)
-    if (result.status === 'ok' && result.raw !== undefined) {
-      envVars[key.name] = result.raw
-      values[key.name] = result.value
-    }
-    results.push(result)
-  }
+  const { results, envVars, values } = await readResults(run)
   return {
     environment: environment.name,
     keys: results,
