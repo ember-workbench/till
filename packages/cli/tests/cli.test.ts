@@ -1519,3 +1519,27 @@ describe('the redactor and a secret of more than one line', () => {
     expect(mask.end()).toBe('')
   })
 })
+
+describe('an answer or a token that is not good', () => {
+  const heroku = ['sync', 'heroku', '-e', 'production', '--plan']
+
+  it('does not show a token that an HTTP header cannot hold', async () => {
+    for (const token of ['hk-token\nsecond', 'hk-token\u2026', 'hk-token\0']) {
+      const w = world({ HEROKU_API_KEY: token })
+      w.deps.fetch = (async (_url: string, init?: RequestInit) => {
+        new Headers(init?.headers)
+        return new Response('{}')
+      }) as typeof fetch
+      expect(await main(heroku, w.deps)).toBe(1)
+      expect(w.all()).not.toContain('hk-token')
+      expect(w.err.text).toContain(
+        'target heroku: the token has a character that an HTTP header cannot hold',
+      )
+    }
+  })
+
+  it('takes a token with white space at its end, as an HTTP header does', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk-token\r\n' })
+    expect(await main(heroku, w.deps)).toBe(0)
+  })
+})
