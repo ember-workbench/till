@@ -1174,6 +1174,28 @@ describe('till run --watch', () => {
     expect(w.err.text).toContain('Till: DATABASE_URL changed. Run touch reload.')
   })
 
+  it('masks the secrets in the output of the --on-change command', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const stdio: unknown[] = []
+    const spawn = w.deps.spawn
+    w.deps.spawn = (command, args, options) => {
+      stdio.push(options.stdio)
+      const child = spawn(command, args, options) as unknown as Child
+      if (options.shell === true) child.stdout.end(`${SECRETS['aws-sm://acme/app#stripe']}\n`)
+      return child as unknown as ReturnType<Deps['spawn']>
+    }
+    sleeps(w, n => {
+      if (n === 1) changeDatabase(w)
+      if (n === 2) setTimeout(() => children[0]!.emit('exit', 0, null), 5)
+      if (n > 2) children[0]!.emit('exit', 0, null)
+    })
+    const argv = ['run', '-e', 'production', '--watch', '--redact', '--on-change', 'print']
+    expect(await main([...argv, '--', 'node'], w.deps)).toBe(0)
+    expect(stdio).toEqual(Array(2).fill(['inherit', 'pipe', 'pipe']))
+    expect(w.out.text).toBe('[till:STRIPE_SECRET_KEY]\n')
+  })
+
   it('keeps the old values when the new values do not pass', async () => {
     const w = world()
     const children = livingChildren(w)

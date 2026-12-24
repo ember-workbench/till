@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { ResolveResult } from '@till-ts/core/manifest'
 import { resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Chosen, Deps, Parsed } from '../context.js'
+import type { Chosen, Deps, Parsed, Writer } from '../context.js'
 import {
   UsageError,
   chooseEnv,
@@ -95,26 +95,41 @@ const secretsOf = (r: ResolveResult) =>
     .filter(k => k.key.kind === 'secret' && k.raw !== undefined)
     .map(k => ({ key: k.key.name, value: k.raw! }))
 
-function start(ctx: RunContext, r: ResolveResult): ChildProcess {
+/** A command, and whether the shell reads it. */
+interface Launch {
+  command: string
+  args: string[]
+  shell: boolean
+}
+
+/** Starts a command with the values in its env. Its output has no secret with `--redact`. */
+function launch(ctx: RunContext, r: ResolveResult, { command, args, shell }: Launch): ChildProcess {
   const { deps } = ctx
-  const child = deps.spawn(ctx.command[0]!, ctx.command.slice(1), {
+  const child = deps.spawn(command, args, {
     env: childEnv(ctx, r),
     stdio: ctx.redact ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-    shell: process.platform === 'win32',
+    shell,
   })
   if (ctx.redact) {
-    for (const [from, to] of [
-      [child.stdout, deps.stdout],
-      [child.stderr, deps.stderr],
-    ] as const) {
-      const mask = redactor(secretsOf(r))
-      from?.setEncoding('utf8')
-      from?.on('data', (chunk: string) => to.write(mask.push(chunk)))
-      from?.on('end', () => to.write(mask.end()))
-    }
+    maskStream(child.stdout, deps.stdout, r)
+    maskStream(child.stderr, deps.stderr, r)
   }
   return child
 }
+
+function maskStream(from: ChildProcess['stdout'], to: Writer, r: ResolveResult): void {
+  const mask = redactor(secretsOf(r))
+  from?.setEncoding('utf8')
+  from?.on('data', (chunk: string) => to.write(mask.push(chunk)))
+  from?.on('end', () => to.write(mask.end()))
+}
+
+const start = (ctx: RunContext, r: ResolveResult): ChildProcess =>
+  launch(ctx, r, {
+    command: ctx.command[0]!,
+    args: ctx.command.slice(1),
+    shell: process.platform === 'win32',
+  })
 
 const exited = (c: ChildProcess) =>
   new Promise<number>(resolve =>
@@ -192,12 +207,7 @@ async function reload(ctx: RunContext, state: RunState, changed: string[]): Prom
   state.result = fresh
   if (!ctx.onChange) return restart(ctx, state, changed)
   say(`Till: ${changed.join(', ')} changed. Run ${ctx.onChange}.`)
-  const hook = deps.spawn(ctx.onChange, [], {
-    env: childEnv(ctx, fresh),
-    stdio: 'inherit',
-    shell: true,
-  })
-  await exited(hook)
+  await exited(launch(ctx, fresh, { command: ctx.onChange, args: [], shell: true }))
 }
 
 async function watchVersions(ctx: RunContext, state: RunState): Promise<void> {
