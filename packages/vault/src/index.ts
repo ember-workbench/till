@@ -119,7 +119,7 @@ export function vault(options: VaultOptions = {}): Provider {
           got.body as { data?: { data?: Record<string, unknown>; metadata?: { version?: number } } }
         ).data
         const values = data?.data ?? {}
-        if (!(ref.key in values)) {
+        if (!Object.hasOwn(values, ref.key)) {
           out.set(ref.raw, {
             ok: false,
             error: storeError('not_found', `"${location}" has no key "${ref.key}"`),

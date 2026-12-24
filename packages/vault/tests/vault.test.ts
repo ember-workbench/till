@@ -255,6 +255,17 @@ describe('the Vault provider', () => {
     })
   })
 
+  it('does not read a name of Object.prototype as a key', async () => {
+    const http = fakeFetch({
+      'https://vault.acme.test/v1/kv/data/app': { body: { data: { data: { a: '1' } } } },
+    })
+    const raw = 'vault://kv/app#constructor'
+    expect((await vault({ fetch: http.fetch }).resolve(refs(raw), ctx)).get(raw)).toEqual({
+      ok: false,
+      error: { code: 'not_found', message: '"kv/app" has no key "constructor"' },
+    })
+  })
+
   it('has no method that writes', () => {
     expect(Object.keys(vault()).sort()).toEqual(['describe', 'doctor', 'name', 'resolve', 'scheme'])
   })
