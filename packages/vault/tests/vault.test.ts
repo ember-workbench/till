@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Reference } from '@till-ts/core'
 import { parseReference } from '@till-ts/core'
 
-import { vault } from '../src/index.js'
+import { vault, vaultError } from '../src/index.js'
 
 const refs = (...raws: string[]): Reference[] => raws.map(parseReference)
 
@@ -107,6 +107,152 @@ describe('the Vault provider', () => {
     }).describe(refs('vault://secret/app#a'), ctx)
     expect(http.calls[0]!.url).toContain('/metadata/')
     expect(result.get('vault://secret/app#a')).toEqual({ ok: true, version: '9' })
+  })
+
+  it('reads an answer with no data and no version', async () => {
+    const http = fakeFetch({
+      'https://vault.acme.test/v1/kv/data/none': { body: {} },
+      'https://vault.acme.test/v1/kv/data/bare': {
+        body: { data: { data: { a: null, b: { c: 1 } } } },
+      },
+      'https://vault.acme.test/v1/kv/metadata/none': { body: {} },
+    })
+    const v = vault({ fetch: http.fetch })
+    const result = await v.resolve(
+      refs('vault://kv/none#a', 'vault://kv/bare#a', 'vault://kv/bare#b'),
+      ctx,
+    )
+    expect(result.get('vault://kv/none#a')).toEqual({
+      ok: false,
+      error: { code: 'not_found', message: '"kv/none" has no key "a"' },
+    })
+    expect(result.get('vault://kv/bare#a')).toEqual({ ok: true, value: 'null', version: '' })
+    expect(result.get('vault://kv/bare#b')).toMatchObject({ value: '{"c":1}' })
+    expect((await v.describe(refs('vault://kv/none#a'), ctx)).get('vault://kv/none#a')).toEqual({
+      ok: true,
+      version: '',
+    })
+  })
+
+  it('gives the same store error for each key of a path that fails', async () => {
+    const http = fakeFetch({ 'https://vault.acme.test/v1/kv/metadata/a%20b/c': { status: 503 } })
+    const result = await vault({ fetch: http.fetch }).describe(
+      refs('vault://kv/a b/c#x', 'vault://kv/a b/c#y', 'vault://kv/gone#x'),
+      ctx,
+    )
+    const sealed = {
+      ok: false,
+      error: { code: 'unavailable', message: 'Vault is sealed or in standby' },
+    }
+    expect([...result]).toEqual([
+      ['vault://kv/a b/c#x', sealed],
+      ['vault://kv/a b/c#y', sealed],
+      [
+        'vault://kv/gone#x',
+        { ok: false, error: { code: 'not_found', message: '"kv/gone" is not found' } },
+      ],
+    ])
+  })
+
+  it('names the error of the network, and never its text', async () => {
+    const one = async (error: unknown) =>
+      (
+        await vault({ fetch: (() => Promise.reject(error)) as typeof fetch }).resolve(
+          refs('vault://kv/app#a'),
+          ctx,
+        )
+      ).get('vault://kv/app#a')
+    expect(await one(new TypeError('sk_live_x'))).toEqual({
+      ok: false,
+      error: {
+        code: 'unavailable',
+        message: 'Vault at https://vault.acme.test cannot be reached (TypeError)',
+      },
+    })
+    expect(await one(undefined)).toMatchObject({
+      error: { message: 'Vault at https://vault.acme.test cannot be reached (Error)' },
+    })
+  })
+
+  it('gives the store error of each status', () => {
+    expect([404, 403, 401, 503, 500].map(status => vaultError(status, 'it'))).toEqual([
+      { code: 'not_found', message: 'it is not found' },
+      {
+        code: 'access_denied',
+        message: 'permission denied on it, or the token is not valid',
+      },
+      {
+        code: 'unauthenticated',
+        message: 'the Vault token is not valid. Run `vault login`',
+      },
+      { code: 'unavailable', message: 'Vault is sealed or in standby' },
+      { code: 'unavailable', message: 'Vault answered 500 for it' },
+    ])
+  })
+
+  it('sends the abort signal of the context', async () => {
+    const seen: unknown[] = []
+    const fetch = (async (_url: string, init?: RequestInit) => {
+      seen.push(init?.signal)
+      return new Response('{}')
+    }) as typeof globalThis.fetch
+    const { signal } = new AbortController()
+    await vault({ fetch }).resolve(refs('vault://kv/app#a'), { ...ctx, signal })
+    await vault({ fetch }).resolve(refs('vault://kv/app#a'), ctx)
+    expect(seen).toEqual([signal, undefined])
+  })
+
+  it('uses the settings of the environment before the env vars', async () => {
+    const http = fakeFetch({})
+    await vault({ fetch: http.fetch }).resolve(refs('vault://kv/app#a'), {
+      environment: 'x',
+      env: { ...env, VAULT_NAMESPACE: 'from-env' },
+      vault: { address: 'http://yml//', namespace: 'from-yml' },
+    })
+    expect(http.calls).toEqual([
+      {
+        url: 'http://yml/v1/kv/data/app',
+        headers: { 'X-Vault-Token': 'hvs.token', 'X-Vault-Namespace': 'from-yml' },
+      },
+    ])
+  })
+
+  describe('doctor', () => {
+    const doctor = (status: number, context: object = { env }) =>
+      vault({
+        fetch: fakeFetch({ 'https://vault.acme.test/v1/auth/token/lookup-self': { status } }).fetch,
+        readTokenFile: async () => undefined,
+      }).doctor!({ environment: 'x', env: {}, ...context })
+    const address = { ok: true, label: 'Vault address: https://vault.acme.test' }
+    const token = { ok: true, label: 'Vault token: found' }
+
+    it('checks the address, the token and that Vault accepts the token', async () => {
+      expect(await doctor(200)).toEqual([address, token, { ok: true, label: 'Vault token: valid' }])
+    })
+
+    it('says that the token is not valid', async () => {
+      expect(await doctor(403)).toEqual([
+        address,
+        token,
+        { ok: false, label: 'Vault token: not valid', hint: 'Run `vault login`' },
+      ])
+    })
+
+    it('says what is not set, and makes no request', async () => {
+      const noAddress = {
+        ok: false,
+        label: 'Vault address: not set',
+        hint: 'Set VAULT_ADDR, or vault.address in till.yml',
+      }
+      const noToken = {
+        ok: false,
+        label: 'Vault token: not found',
+        hint: 'Run `vault login`, or set VAULT_TOKEN',
+      }
+      expect(await doctor(200, {})).toEqual([noAddress, noToken])
+      expect(await doctor(200, { env: { VAULT_TOKEN: 't' } })).toEqual([noAddress, token])
+      expect(await doctor(200, { env: { VAULT_ADDR: env.VAULT_ADDR } })).toEqual([address, noToken])
+    })
   })
 
   it('has no method that writes', () => {
