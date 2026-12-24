@@ -12,6 +12,7 @@ import type {
   Reference,
   Resolution,
   StoreError,
+  StoreErrorCode,
 } from '@till-ts/core'
 import { groupBy, mapLimit, storeError } from '@till-ts/core'
 
@@ -76,6 +77,31 @@ function defaultRunner(bin: string): OpRunner {
     })
 }
 
+/** The texts of op that Till knows. The first match wins, so the order is important. */
+const OP_ERRORS: { text: RegExp; code: StoreErrorCode; message: (what: string) => string }[] = [
+  { text: /locked|unlock/, code: 'locked', message: () => 'the 1Password app is locked' },
+  {
+    text: /not (currently )?signed in|no accounts configured|session expired|sign in|authorization prompt dismissed|authentication|unauthorized|invalid token/,
+    code: 'unauthenticated',
+    message: () => 'op is not signed in. Run `op signin`, or set OP_SERVICE_ACCOUNT_TOKEN',
+  },
+  {
+    text: /isn't a vault|vault .*not found|no vault/,
+    code: 'not_found',
+    message: what => `${what}: the vault is not found`,
+  },
+  {
+    text: /isn't an item|item .*not found|no item|not found/,
+    code: 'not_found',
+    message: what => `${what}: the item is not found`,
+  },
+  {
+    text: /permission|forbidden|access denied|not authorized/,
+    code: 'access_denied',
+    message: what => `${what}: access is denied`,
+  },
+]
+
 /**
  * The store error for a failed `op` call. The text of the CLI is matched but not copied, so no
  * value can get into a message.
@@ -88,22 +114,8 @@ export function opError(result: RunResult, what: string): StoreError {
       'unavailable',
       'the 1Password CLI (op) is not installed. Install it, then run `op signin`',
     )
-  if (/locked|unlock/.test(text)) return storeError('locked', 'the 1Password app is locked')
-  if (
-    /not (currently )?signed in|no accounts configured|session expired|sign in|authorization prompt dismissed|authentication|unauthorized|invalid token/.test(
-      text,
-    )
-  )
-    return storeError(
-      'unauthenticated',
-      'op is not signed in. Run `op signin`, or set OP_SERVICE_ACCOUNT_TOKEN',
-    )
-  if (/isn't a vault|vault .*not found|no vault/.test(text))
-    return storeError('not_found', `${what}: the vault is not found`)
-  if (/isn't an item|item .*not found|no item|not found/.test(text))
-    return storeError('not_found', `${what}: the item is not found`)
-  if (/permission|forbidden|access denied|not authorized/.test(text))
-    return storeError('access_denied', `${what}: access is denied`)
+  const known = OP_ERRORS.find(e => e.text.test(text))
+  if (known) return storeError(known.code, known.message(what))
   return storeError('unavailable', `op failed for ${what} (exit code ${result.code})`)
 }
 
@@ -119,8 +131,42 @@ export function findField(item: OpItem, ref: OpReference): OpField[] {
   })
 }
 
+type OpRef = OpReference & { raw: string }
+
+/** The value of the one field that matches the reference. */
+function readField(item: OpItem, ref: OpRef): Resolution {
+  const fields = findField(item, ref)
+  const where = `field "${ref.field}" of item "${ref.item}"`
+  if (fields.length === 0)
+    return { ok: false, error: storeError('not_found', `${where} is not found`) }
+  if (fields.length > 1)
+    return {
+      ok: false,
+      error: storeError(
+        'invalid',
+        `more than one field matches ${where}: add the section to the reference`,
+      ),
+    }
+  return {
+    ok: true,
+    value: fields[0]!.value ?? '',
+    version: `${item.id ?? ref.item}@${item.version ?? 0}`,
+  }
+}
+
 const accountArgs = (context: ProviderContext) =>
   context.op?.account ? ['--account', context.op.account] : []
+
+function signInCheck(code: number, context: ProviderContext): DoctorCheck {
+  if (code !== 0)
+    return {
+      ok: false,
+      label: 'op: not signed in',
+      hint: 'Run `op signin` (or turn on the app integration), or set OP_SERVICE_ACCOUNT_TOKEN in CI',
+    }
+  const service = context.env.OP_SERVICE_ACCOUNT_TOKEN
+  return { ok: true, label: service ? 'op: signed in with a service account' : 'op: signed in' }
+}
 
 export function onePassword(options: OnePasswordOptions = {}): Provider {
   const run = options.run ?? defaultRunner(options.bin ?? 'op')
@@ -130,8 +176,7 @@ export function onePassword(options: OnePasswordOptions = {}): Provider {
     references: Reference[],
     context: ProviderContext,
   ): Promise<Map<string, { item: OpItem } | { error: StoreError }>> {
-    const refs = references as (OpReference & { raw: string })[]
-    const groups = groupBy(refs, r => JSON.stringify([r.vault, r.item]))
+    const groups = groupBy(references as OpRef[], r => JSON.stringify([r.vault, r.item]))
     const results = new Map<string, { item: OpItem } | { error: StoreError }>()
     await mapLimit([...groups.entries()], concurrency, async ([group, members]) => {
       const { vault, item } = members[0]!
@@ -156,33 +201,12 @@ export function onePassword(options: OnePasswordOptions = {}): Provider {
   async function resolve(references: Reference[], context: ProviderContext) {
     const items = await getItems(references, context)
     const out = new Map<string, Resolution>()
-    for (const reference of references as (OpReference & { raw: string })[]) {
+    for (const reference of references as OpRef[]) {
       const got = items.get(JSON.stringify([reference.vault, reference.item]))!
-      if ('error' in got) {
-        out.set(reference.raw, { ok: false, error: got.error })
-        continue
-      }
-      const fields = findField(got.item, reference)
-      const where = `field "${reference.field}" of item "${reference.item}"`
-      if (fields.length === 0)
-        out.set(reference.raw, {
-          ok: false,
-          error: storeError('not_found', `${where} is not found`),
-        })
-      else if (fields.length > 1)
-        out.set(reference.raw, {
-          ok: false,
-          error: storeError(
-            'invalid',
-            `more than one field matches ${where}: add the section to the reference`,
-          ),
-        })
-      else
-        out.set(reference.raw, {
-          ok: true,
-          value: fields[0]!.value ?? '',
-          version: `${got.item.id ?? reference.item}@${got.item.version ?? 0}`,
-        })
+      out.set(
+        reference.raw,
+        'error' in got ? { ok: false, error: got.error } : readField(got.item, reference),
+      )
     }
     return out
   }
@@ -211,25 +235,11 @@ export function onePassword(options: OnePasswordOptions = {}): Provider {
             hint: 'Install the 1Password CLI: https://developer.1password.com/docs/cli/get-started/',
           },
         ]
-      const checks: DoctorCheck[] = [
-        { ok: true, label: `1Password CLI (op ${version.stdout.trim()})` },
-      ]
       const whoami = await run(['whoami', '--format', 'json', ...accountArgs(context)], context.env)
-      checks.push(
-        whoami.code === 0
-          ? {
-              ok: true,
-              label: context.env.OP_SERVICE_ACCOUNT_TOKEN
-                ? 'op: signed in with a service account'
-                : 'op: signed in',
-            }
-          : {
-              ok: false,
-              label: 'op: not signed in',
-              hint: 'Run `op signin` (or turn on the app integration), or set OP_SERVICE_ACCOUNT_TOKEN in CI',
-            },
-      )
-      return checks
+      return [
+        { ok: true, label: `1Password CLI (op ${version.stdout.trim()})` },
+        signInCheck(whoami.code, context),
+      ]
     },
   }
 }
