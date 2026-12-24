@@ -36,6 +36,10 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
+def _head(count: int, what: str) -> str:
+    return f"{_plural(count, 'key')} {'is' if count == 1 else 'are'} {what}"
+
+
 def _columns(rows: list[list[str]]) -> list[str]:
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
     return ["  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip() for row in rows]
@@ -62,16 +66,19 @@ class Report:
         if self.ok:
             return ""
         heads = [
-            f"{_plural(len(keys), 'key')} {'is' if len(keys) == 1 else 'are'} {what}"
+            _head(len(keys), what)
             for keys, what in ((self.missing, "missing"), (self.invalid, "not valid"))
             if keys
         ]
         scope = f" for {self.environment}" if self.environment else ""
+        lines = [f"Till: {', '.join(heads)}{scope}"]
+        lines += [f"  {line}" for line in _columns(self._rows())]
+        return "\n".join(lines)
+
+    def _rows(self) -> list[list[str]]:
         rows = [[key.key, key.kind.value, key.type, ""] for key in self.missing]
         rows += [[key.key, key.kind.value, key.type, key.error] for key in self.invalid]
-        lines = [f"Till: {', '.join(heads)}{scope}"]
-        lines += [f"  {line}" for line in _columns(rows)]
-        return "\n".join(lines)
+        return rows
 
     def boot_line(self) -> str:
         """The line to log at boot when the check passes, for example
