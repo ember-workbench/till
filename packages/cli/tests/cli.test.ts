@@ -910,6 +910,36 @@ describe('till sync, in more detail', () => {
     expect(w.out.text).toContain('Heroku restarts the dynos of the app with the new values.')
   })
 
+  it('removes nothing with no --prune, and keeps the key in the record', async () => {
+    const vars = {
+      ...current,
+      OLD: 'x',
+      TILL_SYNC: record({ ...current, OLD: 'v1', WEB_CONCURRENCY: 'v0' }),
+    }
+    let patched: Record<string, string | null> = {}
+    const routes = {
+      [`GET ${heroku}`]: vars,
+      [`PATCH ${heroku}`]: (body: Record<string, string | null>) => (patched = body),
+    }
+    const w = world({ HEROKU_API_KEY: 'hk' }, routes)
+    expect(await main(['sync', 'heroku', '-e', 'production'], w.deps)).toBe(0)
+    expect(Object.keys(patched).sort()).toEqual(['TILL_SYNC', 'WEB_CONCURRENCY'])
+    expect(JSON.parse(patched.TILL_SYNC!)).toMatchObject({ keys: { ...current, OLD: 'v1' } })
+  })
+
+  it('fails when the first of two environments fails, and syncs the second', async () => {
+    writeManifest(
+      MANIFEST.replace(
+        '      production: acme-prod\n',
+        '      development: dev\n      production: acme-prod\n',
+      ),
+    )
+    const w = world({ HEROKU_API_KEY: 'hk' })
+    w.deps.providers = { 'aws-sm': w.aws.provider }
+    expect(await main(['sync', 'heroku'], w.deps)).toBe(1)
+    expect(w.fetched.map(f => f.method)).toEqual(['GET', 'PATCH'])
+  })
+
   it('warns that --prune removes nothing on a target with no record', async () => {
     const routes = {
       'POST https://api.fly.io/graphql': () => ({ data: { app: { secrets: [] } } }),
@@ -953,6 +983,30 @@ describe('till watch', () => {
       'POST https://live.example/dovetail/till/publish',
     ])
     noValueIn(JSON.stringify(w.fetched))
+  })
+
+  it('takes the interval of the option, then of the live section, then one minute', async () => {
+    const first = async (argv: string[]) => {
+      const w = world({ LIVE_TOKEN: 'tok' })
+      let time = 0
+      w.deps.sleep = async ms => {
+        time = ms
+        throw new Error('stop')
+      }
+      expect(await main(['watch', '-e', 'production', ...argv], w.deps)).toBe(1)
+      return time
+    }
+    expect(await first(['--dry-run'])).toBe(60_000)
+    writeManifest(live('  interval: 30s\n'))
+    expect(await first([])).toBe(30_000)
+    expect(await first(['--interval', '5s'])).toBe(5000)
+  })
+
+  it('sends nothing with --dry-run, also with a live section', async () => {
+    writeManifest(live())
+    const w = world({ LIVE_TOKEN: 'tok' })
+    expect(await main(['watch', '-e', 'production', '--once', '--dry-run'], w.deps)).toBe(0)
+    expect(w.fetched).toEqual([])
   })
 
   it('needs the token env var of the live section', async () => {
@@ -1058,6 +1112,7 @@ describe('the store events of till watch', () => {
     expect(await post(port, 'x'.repeat(2 * 1024 * 1024))).toBe(413)
     expect(await post(port, '[]')).toBe(204)
     expect(await running).toBe(1)
+    expect(w.out.text).toContain(`  listen on :${port} for store events\n`)
   })
 })
 
@@ -1402,6 +1457,23 @@ describe('till run --watch', () => {
     expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
     expect(times).toEqual([60_000, 60_000])
     expect(w.spawned).toHaveLength(1)
+  })
+
+  it('gives a signal to the command that runs now, and then removes its handlers', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const before = process.listenerCount('SIGHUP')
+    const started = main(['run', '-e', 'production', 'node', 'app.js'], w.deps)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(w.spawned).toMatchObject([{ command: 'node', args: ['app.js'] }])
+    expect(process.listenerCount('SIGHUP')).toBe(before + 1)
+    const signals: (string | undefined)[] = []
+    children[0]!.kill = signal => void signals.push(signal)
+    for (const listener of process.listeners('SIGHUP').slice(before)) listener('SIGHUP')
+    expect(signals).toEqual(['SIGHUP'])
+    children[0]!.emit('exit', null, 'SIGHUP')
+    expect(await started).toBe(129)
+    expect(process.listenerCount('SIGHUP')).toBe(before)
   })
 
   it('ends with the exit code of the command, or 128 plus the signal', async () => {
