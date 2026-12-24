@@ -443,6 +443,50 @@ keys:
   })
 })
 
+describe('a store value that does not have its type', () => {
+  const typed = defineManifest({ PORT: server(int, 80), NAME: server(string) })
+  const yaml = `version: 1
+environments: { prod: {} }
+keys:
+  PORT: { kind: server, type: int, default: 80, prod: 'aws-sm://port' }
+  NAME: { kind: server, prod: 'aws-sm://name' }
+`
+  const start = async (port: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
+    writeFileSync(join(dir, 'till.yml'), yaml)
+    const aws = store({
+      'aws-sm://port': { value: port, version: 'v1' },
+      'aws-sm://name': { value: 'a', version: 'v1' },
+    })
+    const env = load(typed, {
+      env: 'prod',
+      source: {},
+      cwd: dir,
+      providers: { 'aws-sm': aws.provider },
+    })
+    return { aws, env }
+  }
+
+  it('stops load, and does not become the default', async () => {
+    const error = await (await start('sk_not_a_port')).env.catch(e => e)
+    expect(error).toBeInstanceOf(TillMissingKeysError)
+    expect(error.message).toContain('1 key is not valid for prod')
+    expect(error.message).toContain('int: the value is not an integer')
+    expect(error.message).not.toContain('sk_not_a_port')
+  })
+
+  it('stops a refresh, and keeps the old value', async () => {
+    const { aws, env: loading } = await start('8080')
+    const env = await loading
+    aws.data['aws-sm://port'] = { value: 'bad', version: 'v2' }
+    await expect(env.refresh(['PORT'])).rejects.toThrow('1 key is not valid')
+    expect(env.PORT).toBe(8080)
+    aws.data['aws-sm://port'] = { value: '9090', version: 'v2' }
+    expect((await env.refresh(['PORT'])).map(c => c.key)).toEqual(['PORT'])
+    expect(env.PORT).toBe(9090)
+  })
+})
+
 describe('the public config', () => {
   const page =
     '<html><head><script type="application/json" id="till-public"></script></head><body></body></html>'

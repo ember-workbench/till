@@ -214,7 +214,8 @@ async function storeSource(
         .map(k => ({ key: k.key.name, kind: k.key.kind, message: k.error?.message ?? 'no value' }))
       if (problems.length > 0) throw new TillStoreError(problems, environment)
       return {
-        raw: result.envVars,
+        // Also the values with a bad type: `checkEnv` reports them. `envVars` leaves them out.
+        raw: Object.fromEntries(result.keys.map(k => [k.key.name, k.raw])),
         versions: new Map(result.keys.map(k => [k.key.name, k.version])),
       }
     },
