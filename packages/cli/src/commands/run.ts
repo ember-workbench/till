@@ -110,6 +110,9 @@ function launch(ctx: RunContext, r: ResolveResult, { command, args, shell }: Lau
     stdio: ctx.redact ? ['inherit', 'pipe', 'pipe'] : 'inherit',
     shell,
   })
+  child.on('error', (error: NodeJS.ErrnoException) => {
+    if (cannotStart(child)) deps.stderr.write(`till run: ${command} cannot start (${error.code})\n`)
+  })
   if (ctx.redact) {
     maskStream(child.stdout, deps.stdout, r)
     maskStream(child.stderr, deps.stderr, r)
@@ -131,12 +134,19 @@ const start = (ctx: RunContext, r: ResolveResult): ChildProcess =>
     shell: process.platform === 'win32',
   })
 
+/** An `error` event of a child with no process id: the command did not start, and has no `exit`. */
+const cannotStart = (c: ChildProcess) => c.pid === undefined
+
+/** The exit code of a child, or the code that a shell gives when a command cannot start. */
 const exited = (c: ChildProcess) =>
-  new Promise<number>(resolve =>
+  new Promise<number>(resolve => {
     c.on('exit', (code, signal) =>
       resolve(code ?? (signal ? 128 + (signalNumber(signal) ?? 1) : 1)),
-    ),
-  )
+    )
+    c.on('error', (error: NodeJS.ErrnoException) => {
+      if (cannotStart(c)) resolve(error.code === 'ENOENT' ? 127 : 126)
+    })
+  })
 
 /** The run ends with the exit code of the child, unless the child is old or is restarting. */
 async function follow(state: RunState, c: ChildProcess): Promise<void> {
