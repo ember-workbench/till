@@ -238,6 +238,20 @@ describe('the Vault provider', () => {
       ])
     })
 
+    it('does not say that the token is not valid when Vault cannot answer', async () => {
+      expect((await doctor(503))[2]).toEqual({
+        ok: false,
+        label: 'Vault token: not checked',
+        hint: 'Vault is sealed or in standby',
+      })
+      const offline = vault({ fetch: (() => Promise.reject(new TypeError('x'))) as typeof fetch })
+      expect((await offline.doctor!(ctx))[2]).toEqual({
+        ok: false,
+        label: 'Vault token: not checked',
+        hint: 'Vault at https://vault.acme.test cannot be reached (TypeError)',
+      })
+    })
+
     it('says what is not set, and makes no request', async () => {
       const noAddress = {
         ok: false,

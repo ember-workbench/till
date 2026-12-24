@@ -48,6 +48,14 @@ export function vaultError(status: number, what: string): StoreError {
 /** The address for a message, with no user and no password. */
 const shown = (address: string) => address.replace(/\/\/.*@/, '//***@')
 
+/** The check of a token that Vault did not accept, or that Vault could not check. */
+function tokenProblem(self: { status: number } | { error: StoreError }): DoctorCheck {
+  const error = 'error' in self ? self.error : vaultError(self.status, 'the token')
+  return error.code === 'unavailable'
+    ? { ok: false, label: 'Vault token: not checked', hint: error.message }
+    : { ok: false, label: 'Vault token: not valid', hint: 'Run `vault login`' }
+}
+
 interface Connection {
   address: string | undefined
   token: string | undefined
@@ -196,11 +204,7 @@ export function vault(options: VaultOptions = {}): Provider {
       ]
       if (address && token) {
         const self = await get(vault, 'auth/token/lookup-self', context.signal)
-        checks.push(
-          self.ok
-            ? { ok: true, label: 'Vault token: valid' }
-            : { ok: false, label: 'Vault token: not valid', hint: 'Run `vault login`' },
-        )
+        checks.push(self.ok ? { ok: true, label: 'Vault token: valid' } : tokenProblem(self))
       }
       return checks
     },
