@@ -55,6 +55,22 @@ function readBody(request: IncomingMessage, done: (body: string | undefined) => 
   request.on('end', () => done(body.length <= MAX_BODY ? body : undefined))
 }
 
+/** The wait between two polls. An event that comes during a poll ends the next wait at once. */
+export function createAlarm() {
+  let rung = false
+  let wake: (() => void) | undefined
+  return {
+    ring() {
+      rung = true
+      wake?.()
+    },
+    async wait(sleep: () => Promise<void>): Promise<void> {
+      if (!rung) await Promise.race([sleep(), new Promise<void>(resolve => (wake = resolve))])
+      rung = false
+    },
+  }
+}
+
 /** Listens for store events. Each event that is not a validation calls `wake`. */
 function listenForEvents(port: string, wake: () => void): void {
   const server = createServer((request, response) => {
@@ -146,15 +162,15 @@ export async function watch(argv: string[], deps: Deps): Promise<number> {
   }
   if (args.flags.has('once')) return sent ? 0 : 1
 
-  let wake: (() => void) | undefined
+  const alarm = createAlarm()
   const port = args.values.get('listen')
   if (port) {
-    listenForEvents(port, () => wake?.())
+    listenForEvents(port, alarm.ring)
     say(`  listen on :${port} for store events`)
   }
   const interval = parseInterval(args.values.get('interval') ?? '') ?? live?.interval ?? 60_000
   for (;;) {
-    await Promise.race([deps.sleep(interval), new Promise<void>(resolve => (wake = resolve))])
+    await alarm.wait(() => deps.sleep(interval))
     await poll()
   }
 }

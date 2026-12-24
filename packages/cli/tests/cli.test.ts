@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Provider, Reference } from '@till-ts/core'
 import { storeError } from '@till-ts/core'
 
-import { eventReply } from '../src/commands/watch.js'
+import { createAlarm, eventReply } from '../src/commands/watch.js'
 import type { Deps } from '../src/index.js'
 import { HELP, main, markerName, parseDotenv, planSync, redactor } from '../src/index.js'
 
@@ -1006,6 +1006,44 @@ describe('till watch', () => {
 })
 
 describe('the store events of till watch', () => {
+  it('keeps an event that comes when nothing waits', async () => {
+    const alarm = createAlarm()
+    let sleeps = 0
+    const sleep = async () => void sleeps++
+    const never = () => new Promise<void>(() => undefined)
+    alarm.ring()
+    alarm.ring()
+    await alarm.wait(never)
+    await alarm.wait(sleep)
+    expect(sleeps).toBe(1)
+    const waits = alarm.wait(never)
+    alarm.ring()
+    await waits
+    await alarm.wait(sleep)
+    expect(sleeps).toBe(2)
+  })
+
+  it('polls again at once for an event that comes during a poll', async () => {
+    writeManifest(`${MANIFEST}live:\n  publish: neon\n  url: http://x\n  token: env:T\n`)
+    const w = world({ T: 't' })
+    const port = await freePort()
+    const describe = w.aws.provider.describe
+    let polls = 0
+    w.aws.provider.describe = async (references, context) => {
+      if (++polls === 2) await post(port, '[]')
+      return describe(references, context)
+    }
+    let sleeps = 0
+    w.deps.sleep = () => {
+      sleeps++
+      if (sleeps === 1) return Promise.resolve()
+      // Only an event can end this wait, and the third poll ends the test.
+      return new Promise((_, reject) => setTimeout(() => reject(new Error(`polls ${polls}`)), 200))
+    }
+    expect(await main(['watch', '-e', 'production', '--listen', String(port)], w.deps)).toBe(1)
+    expect(w.err.text).toContain('Error: polls 3')
+  })
+
   it('refuses an event with a large body', async () => {
     const w = world()
     const port = await freePort()
