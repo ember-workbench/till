@@ -513,6 +513,46 @@ keys:
   })
 })
 
+describe('a watch with a key that the store does not describe', () => {
+  it('still reads the other keys', async () => {
+    const aws = prodStore()
+    const env = await load(manifest, {
+      env: 'production',
+      source: {},
+      cwd: project(),
+      providers: { 'aws-sm': aws.provider },
+      watch: { interval: 5 },
+    })
+    const changed = new Promise<string[]>(resolve =>
+      env.on('change', c => resolve(c.map(x => x.key))),
+    )
+    delete aws.data['aws-sm://acme/app#stripe']
+    aws.data['aws-sm://acme/app#pk'] = { value: 'pk_live_456', version: 'v2' }
+    expect(await changed).toEqual(['STRIPE_PUBLISHABLE_KEY'])
+    expect(env.STRIPE_SECRET_KEY).toBe('sk_live_abcdefghijkl')
+    env.close()
+  })
+
+  it('reads the value again when only describe fails', async () => {
+    const aws = prodStore()
+    aws.provider.describe = async refs =>
+      new Map(refs.map(r => [r.raw, { ok: false, error: storeError('access_denied', 'x') }]))
+    const env = await load(manifest, {
+      env: 'production',
+      source: {},
+      cwd: project(),
+      providers: { 'aws-sm': aws.provider },
+      watch: { interval: 5 },
+    })
+    const changed = new Promise<string[]>(resolve =>
+      env.on('change', c => resolve(c.map(x => x.key))),
+    )
+    aws.data['aws-sm://acme/app#pk'] = { value: 'pk_live_456', version: 'v2' }
+    expect(await changed).toEqual(['STRIPE_PUBLISHABLE_KEY'])
+    env.close()
+  })
+})
+
 describe('the public config', () => {
   const page =
     '<html><head><script type="application/json" id="till-public"></script></head><body></body></html>'

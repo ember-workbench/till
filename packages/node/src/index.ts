@@ -320,14 +320,17 @@ function startWatch(session: Session, watch: NonNullable<LoadOptions['watch']>):
   const versionsOnly = session.source.versionsOnly
   if (!versionsOnly) return
   const interval = typeof watch === 'object' && watch.interval ? watch.interval : 60_000
+  // A store that does not answer: keep the old values, and try at the next tick.
+  const ignore = () => undefined
+  const read = async (keys: string[]) => {
+    if (keys.length > 0) await refreshSession(session, keys).catch(ignore)
+  }
   const tick = async () => {
-    try {
-      const now = await versionsOnly()
-      const changed = [...now].filter(([k, v]) => session.versions.get(k) !== v).map(([k]) => k)
-      if (changed.length > 0) await refreshSession(session, changed)
-    } catch {
-      // A store that does not answer: keep the old values, and try at the next tick.
-    }
+    const now = await versionsOnly().catch(ignore)
+    const changed = [...(now ?? [])].filter(([k, v]) => session.versions.get(k) !== v)
+    await read(changed.filter(([, v]) => v !== undefined).map(([k]) => k))
+    // A key with no version can fail again, so it is not in one read with the changed keys.
+    await read(changed.filter(([, v]) => v === undefined).map(([k]) => k))
     if (!session.closed) session.timer = setTimeout(tick, interval).unref()
   }
   session.timer = setTimeout(tick, interval).unref()
