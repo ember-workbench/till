@@ -703,6 +703,7 @@ describe('parseManifest, a file that is not YAML', () => {
       'x\n sk_live_x',
       'x\n    local: sk_live_x',
       '*sk_live_x',
+      '!sk_live_x!',
     ]
     for (const value of values) {
       const errors = secret(value)

@@ -294,10 +294,13 @@ function readKeys(raw: Raw | undefined, sets: EnvironmentSets): KeyModel[] {
 
 /**
  * A message of the YAML parser with no text of the file: that text can be a secret. The parser
- * puts it after a colon, or after the words of a bad escape.
+ * puts it after a colon, after the words of a bad escape, or in the name of a tag.
  */
 const withoutSource = (message: string) =>
-  message.replace(/(?<! ): [\s\S]*$/, '').replace(/^(Invalid escape sequence) [\s\S]*$/, '$1')
+  message
+    .replace(/(?<! ): [\s\S]*$/, '')
+    .replace(/^(Invalid escape sequence) [\s\S]*$/, '$1')
+    .replace(/^The [\s\S]* (tag has no suffix)$/, 'The $1')
 
 const notYaml = (messages: string[]): { failure: ParseResult } => ({
   failure: {
