@@ -24,10 +24,13 @@ type Ref = GcpSmReference & { raw: string }
 
 const API = 'https://secretmanager.googleapis.com/v1'
 
+/** The default credentials. The client keeps its token until the token expires. */
+let auth: { getAccessToken(): Promise<string | null | undefined> } | undefined
+
 async function defaultToken(context: ProviderContext): Promise<string> {
   if (context.env.GOOGLE_OAUTH_ACCESS_TOKEN) return context.env.GOOGLE_OAUTH_ACCESS_TOKEN
   const { GoogleAuth } = await import('google-auth-library')
-  const auth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/cloud-platform'] })
+  auth ??= new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/cloud-platform'] })
   const token = await auth.getAccessToken()
   if (!token) throw Object.assign(new Error('no token'), { name: 'NoToken' })
   return token

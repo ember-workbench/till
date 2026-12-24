@@ -177,6 +177,15 @@ describe('the GCP Secret Manager provider', () => {
     ])
   })
 
+  it('makes one credential for all the secrets', async () => {
+    const http = fakeFetch({})
+    const p = gcpSecretManager({ fetch: http.fetch })
+    await p.resolve(refs('gcp-sm://acme-prod/a', 'gcp-sm://acme-prod/b'), ctx)
+    await p.describe(refs('gcp-sm://acme-prod/c'), ctx)
+    expect(http.calls.map(c => c.auth)).toEqual(Array(3).fill('Bearer adc-token'))
+    expect(google.made).toBe(1)
+  })
+
   it('uses GOOGLE_OAUTH_ACCESS_TOKEN before the default credentials', async () => {
     const http = fakeFetch({})
     await gcpSecretManager({ fetch: http.fetch }).resolve(refs('gcp-sm://acme-prod/a'), {
