@@ -648,3 +648,39 @@ describe('parseManifest, the whole result', () => {
     expect(JSON.parse(JSON.stringify(parseManifest(yaml)))).toEqual(EXPECTED[i])
   })
 })
+
+describe('parseManifest, the values that are not there', () => {
+  const problems = (yaml: string) => parseManifest(yaml).errors.map(e => `${e.code} ${e.path}`)
+
+  it('reads a field with no value as not there', () => {
+    // An explicit YAML key (`? field`) with no value is null.
+    expect(problems(K('  A:\n    kind: public\n    local: x\n    ? production\n'))).toEqual([
+      'E029 keys.A.production',
+    ])
+    expect(problems(K('  A:\n    kind: public\n    local: x\n    ? default\n'))).toEqual([
+      'E029 keys.A.production',
+    ])
+  })
+
+  it('does not check a value of an environment that is not valid', () => {
+    const yaml =
+      'version: 1\nenvironments:\n  Bad: {}\nkeys:\n  A:\n    kind: secret\n    Bad: [x]\n'
+    expect(problems(yaml)).toEqual(['E010 environments.Bad'])
+  })
+
+  it('gives both errors for a bad type with values', () => {
+    const yaml = K('  A:\n    kind: public\n    type: no\n    values: [a]\n    default: a\n')
+    expect(problems(yaml)).toEqual(['E022 keys.A.type', 'E024 keys.A.values'])
+  })
+
+  it('has no field for an option that is not in till.yml', () => {
+    const result = parseManifest(K('  A:\n    kind: public\n    optional: true\n'))
+    expect(result.ok && Object.keys(result.manifest.keys[0]!)).toEqual([
+      'name',
+      'kind',
+      'type',
+      'optional',
+      'values_by_env',
+    ])
+  })
+})
