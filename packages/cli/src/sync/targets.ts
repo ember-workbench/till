@@ -51,6 +51,16 @@ interface AdapterOptions {
   seal?: (value: string, publicKey: string) => Promise<string>
 }
 
+async function readJson(response: Response, what: string): Promise<unknown> {
+  const text = await response.text()
+  try {
+    return text ? JSON.parse(text) : undefined
+  } catch {
+    // The error of the parser shows a part of the text, and some answers hold values.
+    throw new TargetError(`${what}: the API gave an answer that is not JSON`)
+  }
+}
+
 async function call(
   http: typeof fetch,
   url: string,
@@ -58,8 +68,7 @@ async function call(
 ): Promise<unknown> {
   const response = await http(url, init)
   if (!response.ok) throw new TargetError(`${init.what}: the API answered ${response.status}`)
-  const text = await response.text()
-  return text ? JSON.parse(text) : undefined
+  return readJson(response, init.what)
 }
 
 const parseRecord = (text: string | undefined): SyncRecord | null => {
@@ -327,9 +336,10 @@ function github({ target, where, token, fetch: http, seal }: AdapterOptions): Ta
         for (const s of result.secrets) names.add(s.name)
         if (result.secrets.length < 100) break
       }
+      const what = 'GitHub: read the TILL_SYNC variable'
       const response = await http(`${variablesBase}/${RECORD}`, { headers })
       const record = response.ok
-        ? parseRecord(((await response.json()) as { value?: string }).value)
+        ? parseRecord(((await readJson(response, what)) as { value?: string }).value)
         : null
       if (record) names.add(RECORD)
       return { names, record }

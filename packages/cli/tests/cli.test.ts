@@ -1542,4 +1542,13 @@ describe('an answer or a token that is not good', () => {
     const w = world({ HEROKU_API_KEY: 'hk-token\r\n' })
     expect(await main(heroku, w.deps)).toBe(0)
   })
+
+  it('does not show the text of an answer that is not JSON', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk' })
+    w.deps.fetch = (async () => new Response('sk_live_x"')) as typeof fetch
+    expect(await main(heroku, w.deps)).toBe(1)
+    expect(w.err.text).toBe(
+      'till sync: TargetError: Heroku: read config vars: the API gave an answer that is not JSON\n',
+    )
+  })
 })
