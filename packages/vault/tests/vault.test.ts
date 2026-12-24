@@ -282,6 +282,24 @@ describe('the Vault provider', () => {
     })
   })
 
+  it('reads the token file one time for all the paths', async () => {
+    let reads = 0
+    const readTokenFile = async () => {
+      reads++
+      return 's.file'
+    }
+    const http = fakeFetch({})
+    const v = vault({ fetch: http.fetch, readTokenFile })
+    const context = { environment: 'x', env: { VAULT_ADDR: 'http://v' } }
+    await v.resolve(refs('vault://kv/a#x', 'vault://kv/b#x', 'vault://kv/c#x'), context)
+    expect(http.calls.map(c => c.headers['X-Vault-Token'])).toEqual(Array(3).fill('s.file'))
+    expect(reads).toBe(1)
+    await v.describe(refs('vault://kv/a#x', 'vault://kv/b#x'), context)
+    expect(reads).toBe(2)
+    await v.doctor!(context)
+    expect(reads).toBe(3)
+  })
+
   it('has no method that writes', () => {
     expect(Object.keys(vault()).sort()).toEqual(['describe', 'doctor', 'name', 'resolve', 'scheme'])
   })

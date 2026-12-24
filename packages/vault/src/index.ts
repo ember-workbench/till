@@ -48,12 +48,18 @@ export function vaultError(status: number, what: string): StoreError {
 /** The address for a message, with no user and no password. */
 const shown = (address: string) => address.replace(/\/\/.*@/, '//***@')
 
+interface Connection {
+  address: string | undefined
+  token: string | undefined
+  namespace: string | undefined
+}
+
 export function vault(options: VaultOptions = {}): Provider {
   const http = options.fetch ?? fetch
   const readTokenFile = options.readTokenFile ?? defaultTokenFile
   const concurrency = options.concurrency ?? 8
 
-  async function connection(context: ProviderContext) {
+  async function connection(context: ProviderContext): Promise<Connection> {
     const address = context.vault?.address ?? context.env.VAULT_ADDR ?? context.env.BAO_ADDR
     const token = context.env.VAULT_TOKEN ?? context.env.BAO_TOKEN ?? (await readTokenFile())
     const namespace =
@@ -62,12 +68,12 @@ export function vault(options: VaultOptions = {}): Provider {
   }
 
   async function get(
-    context: ProviderContext,
+    { address, token, namespace }: Connection,
     path: string,
+    signal?: AbortSignal,
   ): Promise<
     { ok: true; body: unknown } | { ok: false; status: number } | { ok: false; error: StoreError }
   > {
-    const { address, token, namespace } = await connection(context)
     if (!address)
       return {
         ok: false,
@@ -89,7 +95,7 @@ export function vault(options: VaultOptions = {}): Provider {
     try {
       const response = await http(`${address}/v1/${path}`, {
         headers,
-        ...(context.signal ? { signal: context.signal } : {}),
+        ...(signal ? { signal } : {}),
       })
       if (!response.ok) return { ok: false, status: response.status }
       return { ok: true, body: await response.json() }
@@ -107,9 +113,10 @@ export function vault(options: VaultOptions = {}): Provider {
   async function resolve(references: Reference[], context: ProviderContext) {
     const out = new Map<string, Resolution>()
     const groups = groupBy(references as Ref[], r => `${r.mount}/${r.path}`)
+    const vault = await connection(context)
     await mapLimit([...groups.entries()], concurrency, async ([location, refs]) => {
       const { mount, path } = refs[0]!
-      const got = await get(context, `${encode(mount)}/data/${encode(path)}`)
+      const got = await get(vault, `${encode(mount)}/data/${encode(path)}`, context.signal)
       for (const ref of refs) {
         if (!got.ok) {
           out.set(ref.raw, {
@@ -143,9 +150,10 @@ export function vault(options: VaultOptions = {}): Provider {
   async function describe(references: Reference[], context: ProviderContext) {
     const out = new Map<string, Description>()
     const groups = groupBy(references as Ref[], r => `${r.mount}/${r.path}`)
+    const vault = await connection(context)
     await mapLimit([...groups.entries()], concurrency, async ([location, refs]) => {
       const { mount, path } = refs[0]!
-      const got = await get(context, `${encode(mount)}/metadata/${encode(path)}`)
+      const got = await get(vault, `${encode(mount)}/metadata/${encode(path)}`, context.signal)
       for (const ref of refs) {
         if (!got.ok)
           out.set(ref.raw, {
@@ -168,7 +176,8 @@ export function vault(options: VaultOptions = {}): Provider {
     resolve,
     describe,
     async doctor(context): Promise<DoctorCheck[]> {
-      const { address, token } = await connection(context)
+      const vault = await connection(context)
+      const { address, token } = vault
       const checks: DoctorCheck[] = [
         address
           ? { ok: true, label: `Vault address: ${shown(address)}` }
@@ -186,7 +195,7 @@ export function vault(options: VaultOptions = {}): Provider {
             },
       ]
       if (address && token) {
-        const self = await get(context, 'auth/token/lookup-self')
+        const self = await get(vault, 'auth/token/lookup-self', context.signal)
         checks.push(
           self.ok
             ? { ok: true, label: 'Vault token: valid' }
