@@ -9,6 +9,7 @@ import type { Provider, Reference } from '@till-ts/core'
 import {
   defineManifest,
   int,
+  json,
   oneOf,
   publicKey,
   secret,
@@ -484,6 +485,31 @@ keys:
     aws.data['aws-sm://port'] = { value: '9090', version: 'v2' }
     expect((await env.refresh(['PORT'])).map(c => c.key)).toEqual(['PORT'])
     expect(env.PORT).toBe(9090)
+  })
+})
+
+describe('a refresh of one key', () => {
+  it('keeps a json key that holds a string', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
+    writeFileSync(
+      join(dir, 'till.yml'),
+      `version: 1
+environments: { prod: {} }
+keys:
+  THEME: { kind: public, type: json, prod: '"dark"' }
+  NAME: { kind: server, prod: 'aws-sm://name' }
+`,
+    )
+    const aws = store({ 'aws-sm://name': { value: 'a', version: 'v1' } })
+    const env = await load(defineManifest({ THEME: publicKey(json), NAME: server(string) }), {
+      env: 'prod',
+      source: {},
+      cwd: dir,
+      providers: { 'aws-sm': aws.provider },
+    })
+    aws.data['aws-sm://name'] = { value: 'b', version: 'v2' }
+    expect((await env.refresh(['NAME'])).map(c => c.key)).toEqual(['NAME'])
+    expect([env.THEME, env.NAME]).toEqual(['dark', 'b'])
   })
 })
 

@@ -248,8 +248,9 @@ const rawOf = (s: State): Record<string, string> => {
   for (const name of s.manifest.names) {
     const value = s.values[name]
     if (value === undefined) continue
-    const json = s.manifest.keys[name]!.type.toJson(value)
-    out[name] = typeof json === 'string' ? json : JSON.stringify(json)
+    const { type } = s.manifest.keys[name]!
+    const json = type.toJson(value)
+    out[name] = typeof json === 'string' && type.name !== 'json' ? json : JSON.stringify(json)
   }
   return out
 }
