@@ -4,7 +4,7 @@ import type { Reference } from '@till-ts/core'
 import { parseReference } from '@till-ts/core'
 
 import type { OpRunner, RunResult } from '../src/index.js'
-import { onePassword, opError } from '../src/index.js'
+import { findField, onePassword, opError } from '../src/index.js'
 
 const refs = (...raws: string[]): Reference[] => raws.map(parseReference)
 const ctx = { environment: 'development', env: {} }
@@ -75,7 +75,11 @@ describe('the 1Password provider', () => {
     })
     expect(result.get('op://Acme/Stripe/publishable_key')).toMatchObject({
       ok: false,
-      error: { code: 'invalid' },
+      error: {
+        code: 'invalid',
+        message:
+          'more than one field matches field "publishable_key" of item "Stripe": add the section to the reference',
+      },
     })
   })
 
@@ -117,6 +121,116 @@ describe('the 1Password provider', () => {
       ctx,
     )
     expect(result.get('op://Acme/Stripe/secret_key')).toEqual({ ok: true, version: 'abc@4' })
+  })
+
+  it('gives the store error of each text of op', () => {
+    const cli = 'the 1Password CLI (op) is not installed. Install it, then run `op signin`'
+    const signIn = 'op is not signed in. Run `op signin`, or set OP_SERVICE_ACCOUNT_TOKEN'
+    const cases: [string, string, string][] = [
+      ['spawn ENOENT', 'unavailable', cli],
+      ['the app is LOCKED', 'locked', 'the 1Password app is locked'],
+      ['unlock the app', 'locked', 'the 1Password app is locked'],
+      ['you are not currently signed in', 'unauthenticated', signIn],
+      ['No accounts configured', 'unauthenticated', signIn],
+      ['session expired', 'unauthenticated', signIn],
+      ['sign in first', 'unauthenticated', signIn],
+      ['authorization prompt dismissed', 'unauthenticated', signIn],
+      ['authentication failed', 'unauthenticated', signIn],
+      ['401: Unauthorized', 'unauthenticated', signIn],
+      ['invalid token', 'unauthenticated', signIn],
+      [`"x" isn't a vault in this account`, 'not_found', 'it: the vault is not found'],
+      ['vault x not found', 'not_found', 'it: the vault is not found'],
+      ['no vault', 'not_found', 'it: the vault is not found'],
+      [`"x" isn't an item`, 'not_found', 'it: the item is not found'],
+      ['no item', 'not_found', 'it: the item is not found'],
+      ['404 not found', 'not_found', 'it: the item is not found'],
+      ['no permission', 'access_denied', 'it: access is denied'],
+      ['403 Forbidden', 'access_denied', 'it: access is denied'],
+      ['access denied', 'access_denied', 'it: access is denied'],
+      ['not authorized', 'access_denied', 'it: access is denied'],
+      ['sk_live_x', 'unavailable', 'op failed for it (exit code 6)'],
+    ]
+    for (const [stderr, code, message] of cases)
+      expect(opError({ code: 6, stdout: '', stderr }, 'it'), stderr).toEqual({ code, message })
+    expect(opError({ code: 127, stdout: '', stderr: '' }, 'it').message).toBe(cli)
+  })
+
+  it('finds a field by its id and a section by its id, in any letter case for a label', () => {
+    const find = (raw: string) =>
+      findField(stripe, parseReference(raw) as Parameters<typeof findField>[1]).map(f => f.id)
+    expect(find('op://a/b/PUBLISHABLE_KEY')).toEqual(['pk', 'pk2'])
+    expect(find('op://a/b/pk2')).toEqual(['pk2'])
+    expect(find('op://a/b/PK2')).toEqual([])
+    expect(find('op://a/b/LIVE/publishable_key')).toEqual(['pk'])
+    expect(find('op://a/b/s2/publishable_key')).toEqual(['pk2'])
+    expect(find('op://a/b/S2/publishable_key')).toEqual([])
+    expect(find('op://a/b/live/secret_key')).toEqual([])
+    expect(findField({}, parseReference('op://a/b/c') as Parameters<typeof findField>[1])).toEqual(
+      [],
+    )
+  })
+
+  it('reads an item with no id, no version and no value', async () => {
+    const op = fakeOp({ 'Acme/Bare': { fields: [{ label: 'a' }] } })
+    const raw = 'op://Acme/Bare/a'
+    expect((await onePassword({ run: op.run }).resolve(refs(raw), ctx)).get(raw)).toEqual({
+      ok: true,
+      value: '',
+      version: 'Bare@0',
+    })
+  })
+
+  it('does not show the output of op when it is not JSON', async () => {
+    const raw = 'op://Acme/Stripe/a'
+    const p = onePassword({ run: async () => ({ code: 0, stdout: 'sk_live_x', stderr: '' }) })
+    const error = {
+      code: 'invalid',
+      message: 'op gave output that is not JSON for item "Stripe" in vault "Acme"',
+    }
+    expect((await p.resolve(refs(raw), ctx)).get(raw)).toEqual({ ok: false, error })
+    expect((await p.describe(refs(raw), ctx)).get(raw)).toEqual({ ok: false, error })
+  })
+
+  describe('doctor', () => {
+    const op = (whoami: number, version = 0) => {
+      const calls: string[][] = []
+      const run: OpRunner = async args => {
+        calls.push(args)
+        return args[0] === 'whoami'
+          ? { code: whoami, stdout: '', stderr: '' }
+          : { code: version, stdout: '2.30.0\n', stderr: '' }
+      }
+      return { calls, doctor: onePassword({ run }).doctor! }
+    }
+    const cli = { ok: true, label: '1Password CLI (op 2.30.0)' }
+
+    it('checks the CLI and the account', async () => {
+      expect(await op(0).doctor(ctx)).toEqual([cli, { ok: true, label: 'op: signed in' }])
+      expect(await op(0).doctor({ ...ctx, env: { OP_SERVICE_ACCOUNT_TOKEN: 'ops_x' } })).toEqual([
+        cli,
+        { ok: true, label: 'op: signed in with a service account' },
+      ])
+    })
+
+    it('says what to do when op is not signed in or not installed', async () => {
+      expect(await op(1).doctor(ctx)).toEqual([
+        cli,
+        {
+          ok: false,
+          label: 'op: not signed in',
+          hint: 'Run `op signin` (or turn on the app integration), or set OP_SERVICE_ACCOUNT_TOKEN in CI',
+        },
+      ])
+      const none = op(0, 127)
+      expect(await none.doctor(ctx)).toEqual([
+        {
+          ok: false,
+          label: '1Password CLI (op)',
+          hint: 'Install the 1Password CLI: https://developer.1password.com/docs/cli/get-started/',
+        },
+      ])
+      expect(none.calls).toEqual([['--version']])
+    })
   })
 
   it('has no method that writes', () => {
