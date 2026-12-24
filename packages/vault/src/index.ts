@@ -48,19 +48,87 @@ export function vaultError(status: number, what: string): StoreError {
 /** The address for a message, with no user and no password. */
 const shown = (address: string) => address.replace(/\/\/.*@/, '//***@')
 
-/** The check of a token that Vault did not accept, or that Vault could not check. */
-function tokenProblem(self: { status: number } | { error: StoreError }): DoctorCheck {
-  const error = 'error' in self ? self.error : vaultError(self.status, 'the token')
-  return error.code === 'unavailable'
-    ? { ok: false, label: 'Vault token: not checked', hint: error.message }
-    : { ok: false, label: 'Vault token: not valid', hint: 'Run `vault login`' }
-}
-
 interface Connection {
   address: string | undefined
   token: string | undefined
   namespace: string | undefined
 }
+
+type Got = { body: unknown } | { error: StoreError }
+
+/** The data of a KV version 2 answer. */
+interface Data {
+  data?: { data?: Record<string, unknown>; metadata?: { version?: number } }
+}
+
+/** The error of a setting that is not there, before a request. */
+function notReady({ address, token }: Connection): StoreError | undefined {
+  if (!address)
+    return storeError(
+      'unavailable',
+      'no Vault address: set VAULT_ADDR, or vault.address in till.yml',
+    )
+  if (!token)
+    return storeError('unauthenticated', 'no Vault token: run `vault login`, or set VAULT_TOKEN')
+  return undefined
+}
+
+function headersOf({ token, namespace }: Connection): Record<string, string> {
+  return {
+    'X-Vault-Token': token!,
+    ...(namespace ? { 'X-Vault-Namespace': namespace } : {}),
+  }
+}
+
+/** The value of one key of a path. A value that is not a string is given as JSON. */
+function keyOf(ref: Ref, body: unknown): Resolution {
+  const data = (body as Data).data
+  const values = data?.data ?? {}
+  if (!Object.hasOwn(values, ref.key))
+    return {
+      ok: false,
+      error: storeError('not_found', `"${ref.mount}/${ref.path}" has no key "${ref.key}"`),
+    }
+  const value = values[ref.key]
+  return {
+    ok: true,
+    value: typeof value === 'string' ? value : JSON.stringify(value),
+    version: String(data?.metadata?.version ?? ''),
+  }
+}
+
+function currentVersion(body: unknown): Description {
+  const version = (body as { data?: { current_version?: number } }).data?.current_version
+  return { ok: true, version: String(version ?? '') }
+}
+
+const addressCheck = (address: string | undefined): DoctorCheck =>
+  address
+    ? { ok: true, label: `Vault address: ${shown(address)}` }
+    : {
+        ok: false,
+        label: 'Vault address: not set',
+        hint: 'Set VAULT_ADDR, or vault.address in till.yml',
+      }
+
+const tokenCheck = (token: string | undefined): DoctorCheck =>
+  token
+    ? { ok: true, label: 'Vault token: found' }
+    : {
+        ok: false,
+        label: 'Vault token: not found',
+        hint: 'Run `vault login`, or set VAULT_TOKEN',
+      }
+
+/** The check of the answer for the token: Vault accepts it, refuses it, or cannot answer. */
+function acceptedCheck(self: Got): DoctorCheck {
+  if (!('error' in self)) return { ok: true, label: 'Vault token: valid' }
+  return self.error.code === 'unavailable'
+    ? { ok: false, label: 'Vault token: not checked', hint: self.error.message }
+    : { ok: false, label: 'Vault token: not valid', hint: 'Run `vault login`' }
+}
+
+const encode = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 
 export function vault(options: VaultOptions = {}): Provider {
   const http = options.fetch ?? fetch
@@ -75,105 +143,43 @@ export function vault(options: VaultOptions = {}): Provider {
     return { address: address?.replace(/\/+$/, ''), token, namespace }
   }
 
+  /** Reads one path. `what` names it in an error. */
   async function get(
-    { address, token, namespace }: Connection,
-    path: string,
+    link: Connection,
+    { path, what }: { path: string; what: string },
     signal?: AbortSignal,
-  ): Promise<
-    { ok: true; body: unknown } | { ok: false; status: number } | { ok: false; error: StoreError }
-  > {
-    if (!address)
-      return {
-        ok: false,
-        error: storeError(
-          'unavailable',
-          'no Vault address: set VAULT_ADDR, or vault.address in till.yml',
-        ),
-      }
-    if (!token)
-      return {
-        ok: false,
-        error: storeError(
-          'unauthenticated',
-          'no Vault token: run `vault login`, or set VAULT_TOKEN',
-        ),
-      }
-    const headers: Record<string, string> = { 'X-Vault-Token': token }
-    if (namespace) headers['X-Vault-Namespace'] = namespace
+  ): Promise<Got> {
+    const problem = notReady(link)
+    if (problem) return { error: problem }
     try {
-      const response = await http(`${address}/v1/${path}`, {
-        headers,
+      const response = await http(`${link.address}/v1/${path}`, {
+        headers: headersOf(link),
         ...(signal ? { signal } : {}),
       })
-      if (!response.ok) return { ok: false, status: response.status }
-      return { ok: true, body: await response.json() }
+      if (!response.ok) return { error: vaultError(response.status, what) }
+      return { body: await response.json() }
     } catch (error) {
       const name = (error as { name?: string })?.name ?? 'Error'
-      return {
-        ok: false,
-        error: storeError('unavailable', `Vault at ${shown(address)} cannot be reached (${name})`),
-      }
+      const message = `Vault at ${shown(link.address!)} cannot be reached (${name})`
+      return { error: storeError('unavailable', message) }
     }
   }
 
-  const encode = (path: string) => path.split('/').map(encodeURIComponent).join('/')
-
-  async function resolve(references: Reference[], context: ProviderContext) {
-    const out = new Map<string, Resolution>()
+  /** Reads each path one time, in one area of KV version 2, and reads each reference from it. */
+  async function readPaths<T>(
+    [references, context]: [Reference[], ProviderContext],
+    area: 'data' | 'metadata',
+    read: (ref: Ref, body: unknown) => T,
+  ) {
+    const out = new Map<string, T | { ok: false; error: StoreError }>()
     const groups = groupBy(references as Ref[], r => `${r.mount}/${r.path}`)
-    const vault = await connection(context)
+    const link = await connection(context)
     await mapLimit([...groups.entries()], concurrency, async ([location, refs]) => {
       const { mount, path } = refs[0]!
-      const got = await get(vault, `${encode(mount)}/data/${encode(path)}`, context.signal)
-      for (const ref of refs) {
-        if (!got.ok) {
-          out.set(ref.raw, {
-            ok: false,
-            error: 'error' in got ? got.error : vaultError(got.status, `"${location}"`),
-          })
-          continue
-        }
-        const data = (
-          got.body as { data?: { data?: Record<string, unknown>; metadata?: { version?: number } } }
-        ).data
-        const values = data?.data ?? {}
-        if (!Object.hasOwn(values, ref.key)) {
-          out.set(ref.raw, {
-            ok: false,
-            error: storeError('not_found', `"${location}" has no key "${ref.key}"`),
-          })
-          continue
-        }
-        const value = values[ref.key]
-        out.set(ref.raw, {
-          ok: true,
-          value: typeof value === 'string' ? value : JSON.stringify(value),
-          version: String(data?.metadata?.version ?? ''),
-        })
-      }
-    })
-    return out
-  }
-
-  async function describe(references: Reference[], context: ProviderContext) {
-    const out = new Map<string, Description>()
-    const groups = groupBy(references as Ref[], r => `${r.mount}/${r.path}`)
-    const vault = await connection(context)
-    await mapLimit([...groups.entries()], concurrency, async ([location, refs]) => {
-      const { mount, path } = refs[0]!
-      const got = await get(vault, `${encode(mount)}/metadata/${encode(path)}`, context.signal)
-      for (const ref of refs) {
-        if (!got.ok)
-          out.set(ref.raw, {
-            ok: false,
-            error: 'error' in got ? got.error : vaultError(got.status, `"${location}"`),
-          })
-        else {
-          const version = (got.body as { data?: { current_version?: number } }).data
-            ?.current_version
-          out.set(ref.raw, { ok: true, version: String(version ?? '') })
-        }
-      }
+      const place = { path: `${encode(mount)}/${area}/${encode(path)}`, what: `"${location}"` }
+      const got = await get(link, place, context.signal)
+      for (const ref of refs)
+        out.set(ref.raw, 'error' in got ? { ok: false, error: got.error } : read(ref, got.body))
     })
     return out
   }
@@ -181,30 +187,15 @@ export function vault(options: VaultOptions = {}): Provider {
   return {
     scheme: 'vault',
     name: 'Vault',
-    resolve,
-    describe,
+    resolve: (references, context) => readPaths([references, context], 'data', keyOf),
+    describe: (references, context) =>
+      readPaths([references, context], 'metadata', (_ref, body) => currentVersion(body)),
     async doctor(context): Promise<DoctorCheck[]> {
-      const vault = await connection(context)
-      const { address, token } = vault
-      const checks: DoctorCheck[] = [
-        address
-          ? { ok: true, label: `Vault address: ${shown(address)}` }
-          : {
-              ok: false,
-              label: 'Vault address: not set',
-              hint: 'Set VAULT_ADDR, or vault.address in till.yml',
-            },
-        token
-          ? { ok: true, label: 'Vault token: found' }
-          : {
-              ok: false,
-              label: 'Vault token: not found',
-              hint: 'Run `vault login`, or set VAULT_TOKEN',
-            },
-      ]
-      if (address && token) {
-        const self = await get(vault, 'auth/token/lookup-self', context.signal)
-        checks.push(self.ok ? { ok: true, label: 'Vault token: valid' } : tokenProblem(self))
+      const link = await connection(context)
+      const checks = [addressCheck(link.address), tokenCheck(link.token)]
+      if (link.address && link.token) {
+        const place = { path: 'auth/token/lookup-self', what: 'the token' }
+        checks.push(acceptedCheck(await get(link, place, context.signal)))
       }
       return checks
     },
