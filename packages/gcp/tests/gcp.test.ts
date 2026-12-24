@@ -5,13 +5,18 @@ import { parseReference } from '@till-ts/core'
 
 import { gcpError, gcpSecretManager } from '../src/index.js'
 
-const google = vi.hoisted(() => ({ made: 0 }))
+const google = vi.hoisted(() => ({ made: 0, signedIn: true }))
 vi.mock('google-auth-library', () => ({
   GoogleAuth: class {
     constructor() {
       google.made++
     }
-    getAccessToken = async () => 'adc-token'
+    /** As in the real library, a client keeps the credentials that it read first. */
+    private valid = google.signedIn
+    getAccessToken = async () => {
+      if (!this.valid) throw new Error('invalid_grant')
+      return 'adc-token'
+    }
   },
 }))
 
@@ -184,6 +189,26 @@ describe('the GCP Secret Manager provider', () => {
     await p.describe(refs('gcp-sm://acme-prod/c'), ctx)
     expect(http.calls.map(c => c.auth)).toEqual(Array(3).fill('Bearer adc-token'))
     expect(google.made).toBe(1)
+  })
+
+  it('reads the default credentials again after they fail', async () => {
+    const url = `${API}/a/versions/latest:access`
+    const status = { status: 401 as number, body: { payload: { data: btoa('v') } } }
+    const p = gcpSecretManager({ fetch: fakeFetch({ [url]: status }).fetch })
+    const raw = 'gcp-sm://acme-prod/a'
+    const code = async () => {
+      const result = (await p.resolve(refs(raw), ctx)).get(raw)!
+      return result.ok ? result.value : result.error.code
+    }
+
+    // Secret Manager refuses the token, so the next call reads the credentials again.
+    expect(await code()).toBe('unauthenticated')
+    status.status = 200
+    google.signedIn = false
+    expect(await code()).toBe('unauthenticated')
+    // The library refuses the credentials. After a login, the next call works.
+    google.signedIn = true
+    expect(await code()).toBe('v')
   })
 
   it('uses GOOGLE_OAUTH_ACCESS_TOKEN before the default credentials', async () => {

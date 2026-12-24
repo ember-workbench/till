@@ -24,16 +24,24 @@ type Ref = GcpSmReference & { raw: string }
 
 const API = 'https://secretmanager.googleapis.com/v1'
 
-/** The default credentials. The client keeps its token until the token expires. */
+/**
+ * The default credentials. The client keeps its token until the token expires. A client that
+ * fails is dropped, so a process that runs for a long time finds the credentials of a new login.
+ */
 let auth: { getAccessToken(): Promise<string | null | undefined> } | undefined
 
 async function defaultToken(context: ProviderContext): Promise<string> {
   if (context.env.GOOGLE_OAUTH_ACCESS_TOKEN) return context.env.GOOGLE_OAUTH_ACCESS_TOKEN
   const { GoogleAuth } = await import('google-auth-library')
   auth ??= new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/cloud-platform'] })
-  const token = await auth.getAccessToken()
-  if (!token) throw Object.assign(new Error('no token'), { name: 'NoToken' })
-  return token
+  try {
+    const token = await auth.getAccessToken()
+    if (!token) throw Object.assign(new Error('no token'), { name: 'NoToken' })
+    return token
+  } catch (error) {
+    auth = undefined
+    throw error
+  }
 }
 
 export function gcpError(status: number, what: string): StoreError {
@@ -93,6 +101,7 @@ export function gcpSecretManager(options: GcpOptions = {}): Provider {
         ...(context.signal ? { signal: context.signal } : {}),
       })
       if (response.ok) return { body: (await response.json()) as SecretVersion }
+      if (response.status === 401) auth = undefined
       const what = `secret "${ref.project}/${ref.secret}" version ${ref.version}`
       return { error: gcpError(response.status, what) }
     } catch (error) {
