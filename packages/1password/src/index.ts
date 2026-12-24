@@ -119,6 +119,9 @@ export function findField(item: OpItem, ref: OpReference): OpField[] {
   })
 }
 
+const accountArgs = (context: ProviderContext) =>
+  context.op?.account ? ['--account', context.op.account] : []
+
 export function onePassword(options: OnePasswordOptions = {}): Provider {
   const run = options.run ?? defaultRunner(options.bin ?? 'op')
   const concurrency = options.concurrency ?? 4
@@ -133,8 +136,7 @@ export function onePassword(options: OnePasswordOptions = {}): Provider {
     await mapLimit([...groups.entries()], concurrency, async ([group, members]) => {
       const { vault, item } = members[0]!
       const args = ['item', 'get', item, '--vault', vault, '--format', 'json']
-      if (context.op?.account) args.push('--account', context.op.account)
-      const result = await run(args, context.env)
+      const result = await run([...args, ...accountArgs(context)], context.env)
       const what = `item "${item}" in vault "${vault}"`
       if (result.code !== 0) {
         results.set(group, { error: opError(result, what) })
@@ -212,7 +214,7 @@ export function onePassword(options: OnePasswordOptions = {}): Provider {
       const checks: DoctorCheck[] = [
         { ok: true, label: `1Password CLI (op ${version.stdout.trim()})` },
       ]
-      const whoami = await run(['whoami', '--format', 'json'], context.env)
+      const whoami = await run(['whoami', '--format', 'json', ...accountArgs(context)], context.env)
       checks.push(
         whoami.code === 0
           ? {

@@ -212,6 +212,16 @@ describe('the 1Password provider', () => {
       ])
     })
 
+    it('checks the account of the environment', async () => {
+      const fake = op(0)
+      await fake.doctor({ ...ctx, op: { account: 'acme.1password.com' } })
+      await fake.doctor(ctx)
+      expect(fake.calls.filter(c => c[0] === 'whoami')).toEqual([
+        ['whoami', '--format', 'json', '--account', 'acme.1password.com'],
+        ['whoami', '--format', 'json'],
+      ])
+    })
+
     it('says what to do when op is not signed in or not installed', async () => {
       expect(await op(1).doctor(ctx)).toEqual([
         cli,
