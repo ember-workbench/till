@@ -1398,3 +1398,30 @@ describe('the sync plan, in more detail', () => {
     expect(plan.note).toContain('--prune removes nothing')
   })
 })
+
+describe('the redactor and a secret of more than one line', () => {
+  const PEM = '-----BEGIN KEY-----\nMIIabcd\nEFGHijk\n-----END KEY-----'
+  const secrets = [
+    { key: 'PEM', value: PEM },
+    { key: 'ONE', value: 'KEY--x' },
+  ]
+
+  it('masks it wherever the output is cut', () => {
+    const text = `start\n${PEM}\nmiddle KEY--x ${PEM} end`
+    for (let size = 1; size <= text.length; size++) {
+      const mask = redactor(secrets)
+      let out = ''
+      for (let at = 0; at < text.length; at += size) out += mask.push(text.slice(at, at + size))
+      out += mask.end()
+      expect(out, `chunks of ${size}`).toBe('start\n[till:PEM]\nmiddle [till:ONE] [till:PEM] end')
+    }
+  })
+
+  it('does not hold a line that no secret can start', () => {
+    const mask = redactor(secrets)
+    expect(mask.push('one\ntwo\n')).toBe('one\ntwo\n')
+    expect(mask.push('-----BEGIN KEY-----\n')).toBe('')
+    expect(mask.push('other\n')).toBe('-----BEGIN KEY-----\nother\n')
+    expect(mask.end()).toBe('')
+  })
+})

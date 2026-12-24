@@ -20,24 +20,37 @@ import {
 } from '../context.js'
 import { header, keyLines, sourceGroups, summary } from './report.js'
 
+/**
+ * Moves the cut of a text back to the start of a secret that is not complete before the cut. The
+ * rest of that secret is after the cut, or comes with the next chunk.
+ */
+function cutBefore(text: string, cut: number, values: string[]): number {
+  for (const value of values) {
+    let at = text.indexOf(value[0]!, Math.max(0, cut - value.length + 1))
+    while (at >= 0 && at < cut) {
+      // The new cut can be in the middle of a different secret, so check each one again.
+      if (value.startsWith(text.slice(at, at + value.length))) return cutBefore(text, at, values)
+      at = text.indexOf(value[0]!, at + 1)
+    }
+  }
+  return cut
+}
+
 /** Masks the secret values in a stream of text, line by line. */
 export function redactor(secrets: { key: string; value: string }[]) {
   const targets = secrets
     .filter(s => s.value.length >= 4)
     .sort((a, b) => b.value.length - a.value.length)
+  const values = targets.map(s => s.value)
   let carry = ''
   const mask = (text: string) =>
     targets.reduce((t, s) => t.split(s.value).join(`[till:${s.key}]`), text)
   return {
     push(chunk: string): string {
       const text = carry + chunk
-      const cut = text.lastIndexOf('\n')
-      if (cut < 0) {
-        carry = text
-        return ''
-      }
-      carry = text.slice(cut + 1)
-      return mask(text.slice(0, cut + 1))
+      const cut = cutBefore(text, text.lastIndexOf('\n') + 1, values)
+      carry = text.slice(cut)
+      return mask(text.slice(0, cut))
     },
     end(): string {
       const rest = mask(carry)
