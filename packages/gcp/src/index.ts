@@ -50,47 +50,55 @@ export function gcpError(status: number, what: string): StoreError {
 /** The version number at the end of a version name: `projects/1/secrets/s/versions/7`. */
 const versionOf = (name: string | undefined) => name?.split('/').pop() ?? ''
 
+/** The name of an error. Its text stays out of the messages. */
+const nameOf = (error: unknown) => (error as { name?: string })?.name ?? 'Error'
+
+/** A version, as the API gives it. The payload is only in the answer of `:access`. */
+interface SecretVersion {
+  name?: string
+  payload?: { data?: string }
+}
+
+type Got<T> = { body: T } | { error: StoreError }
+
 export function gcpSecretManager(options: GcpOptions = {}): Provider {
   const http = options.fetch ?? fetch
   const getToken = options.getToken ?? defaultToken
   const concurrency = options.concurrency ?? 8
 
-  async function call(context: ProviderContext, ref: Ref, suffix: string) {
-    let token: string
+  async function tokenFor(context: ProviderContext): Promise<Got<string>> {
     try {
-      token = await getToken(context)
+      return { body: await getToken(context) }
     } catch (error) {
-      const name = (error as { name?: string })?.name ?? 'Error'
       return {
         error: storeError(
           'unauthenticated',
-          `no GCP credentials (${name}). Run \`gcloud auth application-default login\``,
+          `no GCP credentials (${nameOf(error)}). Run \`gcloud auth application-default login\``,
         ),
       }
     }
+  }
+
+  async function call(
+    context: ProviderContext,
+    ref: Ref,
+    suffix: string,
+  ): Promise<Got<SecretVersion>> {
+    const token = await tokenFor(context)
+    if ('error' in token) return token
     const url = `${API}/projects/${encodeURIComponent(ref.project)}/secrets/${encodeURIComponent(ref.secret)}/versions/${ref.version}${suffix}`
     try {
       const response = await http(url, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token.body}` },
         ...(context.signal ? { signal: context.signal } : {}),
       })
-      if (!response.ok)
-        return {
-          error: gcpError(
-            response.status,
-            `secret "${ref.project}/${ref.secret}" version ${ref.version}`,
-          ),
-        }
-      return {
-        body: (await response.json()) as {
-          name?: string
-          payload?: { data?: string }
-          state?: string
-        },
-      }
+      if (response.ok) return { body: (await response.json()) as SecretVersion }
+      const what = `secret "${ref.project}/${ref.secret}" version ${ref.version}`
+      return { error: gcpError(response.status, what) }
     } catch (error) {
-      const name = (error as { name?: string })?.name ?? 'Error'
-      return { error: storeError('unavailable', `GCP Secret Manager cannot be reached (${name})`) }
+      return {
+        error: storeError('unavailable', `GCP Secret Manager cannot be reached (${nameOf(error)})`),
+      }
     }
   }
 
@@ -104,13 +112,13 @@ export function gcpSecretManager(options: GcpOptions = {}): Provider {
       const got = await call(context, refs[0]!, ':access')
       const result: Resolution =
         'error' in got
-          ? { ok: false, error: got.error! }
+          ? { ok: false, error: got.error }
           : {
               ok: true,
               value: new TextDecoder().decode(
-                Uint8Array.from(atob(got.body!.payload?.data ?? ''), c => c.charCodeAt(0)),
+                Uint8Array.from(atob(got.body.payload?.data ?? ''), c => c.charCodeAt(0)),
               ),
-              version: versionOf(got.body!.name),
+              version: versionOf(got.body.name),
             }
       for (const ref of refs) out.set(ref.raw, result)
     })
@@ -123,8 +131,8 @@ export function gcpSecretManager(options: GcpOptions = {}): Provider {
       const got = await call(context, refs[0]!, '')
       const result: Description =
         'error' in got
-          ? { ok: false, error: got.error! }
-          : { ok: true, version: versionOf(got.body!.name) }
+          ? { ok: false, error: got.error }
+          : { ok: true, version: versionOf(got.body.name) }
       for (const ref of refs) out.set(ref.raw, result)
     })
     return out
