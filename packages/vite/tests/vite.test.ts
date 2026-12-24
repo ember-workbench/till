@@ -12,6 +12,9 @@ const YAML = `version: 1
 environments:
   development: { local: true }
 keys:
+  MAILGUN_KEY:
+    kind: secret
+    optional: true
   STRIPE_SECRET_KEY:
     kind: secret
     development: literal:sk_test_local_value
@@ -272,6 +275,9 @@ describe('guard 3: the messages', () => {
       'warn [till] 1 secret value is shorter than 8 characters. The scan does not look for it.',
       'info [till] scan of dist/: no secret value found',
     ])
+    expect(close({}, { source: { STRIPE_SECRET_KEY: 'a', MAILGUN_KEY: 'b' } }).log[0]).toBe(
+      'warn [till] 2 secret values are shorter than 8 characters. The scan does not look for them.',
+    )
   })
 
   it('does nothing for the dev server, with no output, or when it is off', () => {

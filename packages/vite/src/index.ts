@@ -132,6 +132,26 @@ export function scanOutput(dir: string, secrets: ScanSecret[]): ScanFind[] {
   return finds
 }
 
+function secretsIn(manifest: ManifestModel, source: Record<string, string | undefined>) {
+  return manifest.keys
+    .filter(k => k.kind === 'secret' && source[k.name] !== undefined)
+    .map(k => ({ key: k.name, value: source[k.name]! }))
+}
+
+function shortMessage(count: number): string {
+  const [values, them] = count === 1 ? ['value is', 'it'] : ['values are', 'them']
+  return `[till] ${count} secret ${values} shorter than ${MIN_SCAN_LENGTH} characters. The scan does not look for ${them}.`
+}
+
+/** The message for the finds: the key, the file and the form, never the value. */
+function findsMessage(out: string, finds: ScanFind[]): string {
+  const lines = finds.map(
+    f => `  ${f.key} (secret) in ${out}/${f.file}${f.form === 'text' ? '' : `, ${f.form}`}`,
+  )
+  const values = finds.length === 1 ? 'value' : 'values'
+  return `[till] scan of ${out}/: ${finds.length} secret ${values} found\n${lines.join('\n')}\nRemove the value from browser code. If an older build shipped it, rotate the key.`
+}
+
 const EMPTY_TAG = `<script type="application/json" id="${PUBLIC_CONFIG_ID}"></script>`
 
 export function till(options: TillPluginOptions = {}): Plugin {
@@ -226,32 +246,19 @@ export function till(options: TillPluginOptions = {}): Plugin {
       if (config.command !== 'build' || options.scan === false) return
       const outDir = resolve(config.root, config.build.outDir)
       if (!existsSync(outDir)) return
-      const secrets = manifest.keys
-        .filter(k => k.kind === 'secret' && source[k.name] !== undefined)
-        .map(k => ({ key: k.name, value: source[k.name]! }))
+      const secrets = secretsIn(manifest, source)
       if (secrets.length === 0) {
         config.logger.warn(
           '[till] scan skipped: no secret value is in the env. Run the build under `till run` for the scan.',
         )
         return
       }
-      const short = secrets.length - scanTargets(secrets).length
       const finds = scanOutput(outDir, secrets)
       const out = relative(config.root, outDir) || '.'
-      if (short > 0)
-        config.logger.warn(
-          `[till] ${short} secret ${short === 1 ? 'value is' : 'values are'} shorter than ${MIN_SCAN_LENGTH} characters. The scan does not look for ${short === 1 ? 'it' : 'them'}.`,
-        )
-      if (finds.length === 0) {
-        config.logger.info(`[till] scan of ${out}/: no secret value found`)
-        return
-      }
-      const lines = finds.map(
-        f => `  ${f.key} (secret) in ${out}/${f.file}${f.form === 'text' ? '' : `, ${f.form}`}`,
-      )
-      throw new Error(
-        `[till] scan of ${out}/: ${finds.length} secret ${finds.length === 1 ? 'value' : 'values'} found\n${lines.join('\n')}\nRemove the value from browser code. If an older build shipped it, rotate the key.`,
-      )
+      const short = secrets.length - scanTargets(secrets).length
+      if (short > 0) config.logger.warn(shortMessage(short))
+      if (finds.length > 0) throw new Error(findsMessage(out, finds))
+      config.logger.info(`[till] scan of ${out}/: no secret value found`)
     },
   }
 }
