@@ -27,6 +27,17 @@ describe('jsonField', () => {
   })
 })
 
+describe('jsonField with a name of Object.prototype', () => {
+  it('reads only the fields of the JSON object', () => {
+    for (const key of ['constructor', 'toString', '__proto__'])
+      expect(jsonField('{"a":"x"}', key, 'secret "s"'), key).toEqual({
+        ok: false,
+        error: { code: 'not_found', message: `secret "s" has no field "${key}"` },
+      })
+    expect(jsonField('{"__proto__":"x"}', '__proto__', '')).toMatchObject({ value: 'x' })
+  })
+})
+
 describe('mapLimit and groupBy', () => {
   it('runs at most `limit` calls at a time, and keeps the order', async () => {
     let running = 0

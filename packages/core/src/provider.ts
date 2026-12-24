@@ -83,7 +83,7 @@ export function jsonField(text: string, key: string, where: string): Resolution 
       ok: false,
       error: storeError('invalid', `${where} is not a JSON object, so #${key} cannot be read`),
     }
-  if (!(key in parsed))
+  if (!Object.hasOwn(parsed, key))
     return { ok: false, error: storeError('not_found', `${where} has no field "${key}"`) }
   const value = (parsed as Record<string, unknown>)[key]
   return {
