@@ -70,7 +70,10 @@ export function gcpSecretManager(options: GcpOptions = {}): Provider {
     }
     const url = `${API}/projects/${encodeURIComponent(ref.project)}/secrets/${encodeURIComponent(ref.secret)}/versions/${ref.version}${suffix}`
     try {
-      const response = await http(url, { headers: { Authorization: `Bearer ${token}` } })
+      const response = await http(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        ...(context.signal ? { signal: context.signal } : {}),
+      })
       if (!response.ok)
         return {
           error: gcpError(

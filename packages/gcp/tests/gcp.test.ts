@@ -195,6 +195,19 @@ describe('the GCP Secret Manager provider', () => {
     expect(http.calls[0]!.auth).toBe('Bearer env-token')
   })
 
+  it('gives the abort signal of the context to the request', async () => {
+    const seen: unknown[] = []
+    const fetch = (async (_url: string, init?: RequestInit) => {
+      seen.push(init?.signal)
+      return new Response('{}')
+    }) as typeof globalThis.fetch
+    const { signal } = new AbortController()
+    const p = gcpSecretManager({ fetch, getToken: async () => 't' })
+    await p.resolve(refs('gcp-sm://acme-prod/a'), { ...ctx, signal })
+    await p.resolve(refs('gcp-sm://acme-prod/a'), ctx)
+    expect(seen).toEqual([signal, undefined])
+  })
+
   it('has no method that writes', () => {
     expect(Object.keys(gcpSecretManager()).sort()).toEqual([
       'describe',
