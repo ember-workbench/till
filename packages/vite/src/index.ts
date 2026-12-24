@@ -81,6 +81,8 @@ export function publicFromEnv(keys: KeyModel[], source: Record<string, string | 
 }
 
 const SOURCE_FILE = /\.(m?[jt]sx?|c[jt]s|g[jt]s|vue|svelte|hbs)$/
+// Vite gives each inline script of a page this id. The text of the page is not code.
+const INLINE_SCRIPT = /\.html\?html-proxy\b.*\.js$/
 const ENV_READ =
   /\b(import\.meta|process)(?:\?\.|\.)env(?:(?:\?\.|\.)([A-Za-z_$][\w$]*)|(?:\?\.)?\[\s*(['"`])([A-Za-z_$][\w$]*)\3\s*\])/g
 
@@ -192,7 +194,7 @@ export function till(options: TillPluginOptions = {}): Plugin {
     transform(code, id) {
       if (id.startsWith('\0') || id.includes('/node_modules/')) return undefined
       const file = id.split('?')[0]!
-      if (!SOURCE_FILE.test(file)) return undefined
+      if (!SOURCE_FILE.test(file) && !INLINE_SCRIPT.test(id)) return undefined
       const reads = findEnvReads(code, kinds)
       if (reads.length === 0) return undefined
       const where = relative(config.root, file)

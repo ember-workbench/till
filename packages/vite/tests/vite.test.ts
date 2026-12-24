@@ -167,6 +167,20 @@ describe('guard 2: the build', () => {
     ])
   })
 
+  it('looks in the inline scripts of index.html, and not in its text', async () => {
+    const page = (body: string) => {
+      const root = app('')
+      writeFileSync(join(root, 'index.html'), `<html><head></head><body>${body}</body></html>`)
+      return run(root, till({ source: SOURCE }))
+    }
+    await expect(
+      page('<script type="module">console.log(import.meta.env.STRIPE_SECRET_KEY)</script>'),
+    ).rejects.toThrow(
+      /index\.html:1:13\n {2}import\.meta\.env\.STRIPE_SECRET_KEY is kind "secret"\./,
+    )
+    await expect(page('<p>Set process.env.STRIPE_SECRET_KEY.</p>')).resolves.toBeDefined()
+  })
+
   it('does not look in node_modules', async () => {
     const root = app(`import { read } from 'lib'\nconsole.log(read())\n`)
     mkdirSync(join(root, 'node_modules', 'lib'), { recursive: true })
