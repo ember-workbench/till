@@ -254,38 +254,42 @@ export interface Parsed {
   rest: string[] | undefined
 }
 
-export function parseArgs(
-  argv: string[],
-  spec: { flags: string[]; values: string[]; aliases?: Record<string, string> },
-): Parsed {
+interface ArgSpec {
+  flags: string[]
+  values: string[]
+  aliases?: Record<string, string>
+}
+
+/** Reads the option at `at`. It gives the count of the words that it used after that word. */
+function readOption(argv: string[], at: number, spec: ArgSpec, out: Parsed): number {
+  const arg = argv[at]!
+  const [rawName, inline] = arg.replace(/^--?/, '').split(/=(.*)/s, 2) as [
+    string,
+    string | undefined,
+  ]
+  const name = spec.aliases?.[rawName] ?? rawName
+  if (spec.flags.includes(name)) {
+    if (inline !== undefined) throw new UsageError(`--${name} takes no value`)
+    out.flags.add(name)
+    return 0
+  }
+  if (!spec.values.includes(name)) throw new UsageError(`unknown option ${arg}`)
+  const value = inline ?? argv[at + 1]
+  if (value === undefined) throw new UsageError(`--${name} needs a value`)
+  out.values.set(name, value)
+  return inline === undefined ? 1 : 0
+}
+
+export function parseArgs(argv: string[], spec: ArgSpec): Parsed {
   const out: Parsed = { flags: new Set(), values: new Map(), positionals: [], rest: undefined }
-  const alias = (name: string) => spec.aliases?.[name] ?? name
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (arg === '--') {
       out.rest = argv.slice(i + 1)
       break
     }
-    if (arg.startsWith('-') && arg !== '-') {
-      const [rawName, inline] = arg.replace(/^--?/, '').split(/=(.*)/s, 2) as [
-        string,
-        string | undefined,
-      ]
-      const name = alias(rawName)
-      if (spec.flags.includes(name)) {
-        if (inline !== undefined) throw new UsageError(`--${name} takes no value`)
-        out.flags.add(name)
-        continue
-      }
-      if (spec.values.includes(name)) {
-        const value = inline ?? argv[++i]
-        if (value === undefined) throw new UsageError(`--${name} needs a value`)
-        out.values.set(name, value)
-        continue
-      }
-      throw new UsageError(`unknown option ${arg}`)
-    }
-    out.positionals.push(arg)
+    if (arg.startsWith('-') && arg !== '-') i += readOption(argv, i, spec, out)
+    else out.positionals.push(arg)
   }
   return out
 }

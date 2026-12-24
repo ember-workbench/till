@@ -6,7 +6,7 @@ import { createServer } from 'node:http'
 
 import { createPublisher, createWatcher } from '@till-ts/dovetail'
 
-import type { Chosen, Deps } from '../context.js'
+import type { Chosen, Deps, Parsed } from '../context.js'
 import {
   UsageError,
   chooseEnv,
@@ -17,6 +17,8 @@ import {
   style,
 } from '../context.js'
 import { syncTarget } from './sync.js'
+
+type Watcher = ReturnType<typeof createWatcher>
 
 type Reply = { status: 200; json: string } | { status: 204 }
 
@@ -119,7 +121,7 @@ function banner(chosen: Chosen): string {
 }
 
 /** A poll that prints the error of a failed poll. It gives false then, and the watcher goes on. */
-function pollWith(deps: Deps, watcher: ReturnType<typeof createWatcher>) {
+function pollWith(deps: Deps, watcher: Watcher) {
   const s = style(deps.stdout, deps.env)
   return async () => {
     try {
@@ -132,6 +134,16 @@ function pollWith(deps: Deps, watcher: ReturnType<typeof createWatcher>) {
   }
 }
 
+function firstPollLine(deps: Deps, watcher: Watcher, dryRun: boolean): string {
+  const s = style(deps.stdout, deps.env)
+  const what = dryRun ? 'Dry run: nothing sent.' : 'Public config sent.'
+  return `  ${s.ok} ${watcher.versions().size} versions read. ${what}`
+}
+
+/** The interval of the option, else of the live section, else one minute. */
+const intervalOf = (args: Parsed, chosen: Chosen): number =>
+  parseInterval(args.values.get('interval') ?? '') ?? chosen.manifest.live?.interval ?? 60_000
+
 export async function watch(argv: string[], deps: Deps): Promise<number> {
   const args = parseArgs(argv, {
     flags: ['once', 'dry-run'],
@@ -143,34 +155,36 @@ export async function watch(argv: string[], deps: Deps): Promise<number> {
     loadManifest(deps, args.values.get('manifest')),
     args.values.get('env'),
   )
-  const live = chosen.manifest.live
-  if (!live && !args.flags.has('dry-run'))
+  if (!chosen.manifest.live && !args.flags.has('dry-run'))
     throw new UsageError(
       'till.yml has no live section. Add one, or use --dry-run to see the changes only.',
       1,
     )
-  const s = style(deps.stdout, deps.env)
   const say = (line: string) => deps.stdout.write(`${line}\n`)
   const watcher = await makeWatcher(deps, chosen, args.flags.has('dry-run'))
 
   say(banner(chosen))
   const poll = pollWith(deps, watcher)
   const sent = await poll()
-  if (sent) {
-    const what = args.flags.has('dry-run') ? 'Dry run: nothing sent.' : 'Public config sent.'
-    say(`  ${s.ok} ${watcher.versions().size} versions read. ${what}`)
-  }
+  if (sent) say(firstPollLine(deps, watcher, args.flags.has('dry-run')))
   if (args.flags.has('once')) return sent ? 0 : 1
 
+  const interval = intervalOf(args, chosen)
   const alarm = createAlarm()
   const port = args.values.get('listen')
   if (port) {
     listenForEvents(port, alarm.ring)
     say(`  listen on :${port} for store events`)
   }
-  const interval = parseInterval(args.values.get('interval') ?? '') ?? live?.interval ?? 60_000
+  return pollForever(poll, () => alarm.wait(() => deps.sleep(interval)))
+}
+
+async function pollForever(
+  poll: () => Promise<unknown>,
+  wait: () => Promise<void>,
+): Promise<never> {
   for (;;) {
-    await alarm.wait(() => deps.sleep(interval))
+    await wait()
     await poll()
   }
 }

@@ -156,6 +156,11 @@ async function follow(state: RunState, c: ChildProcess): Promise<void> {
   state.finish(code)
 }
 
+function resolveAll(ctx: RunContext): Promise<ResolveResult> {
+  const { manifest, environment, context } = ctx.chosen
+  return resolveEnvironment(manifest, environment, ctx.deps.providers, context)
+}
+
 async function describe(ctx: RunContext) {
   const { chosen } = ctx
   return resolveEnvironment(
@@ -204,13 +209,8 @@ async function restart(ctx: RunContext, state: RunState, changed: string[]): Pro
  * false when a store did not give a value: the next interval tries again.
  */
 async function reload(ctx: RunContext, state: RunState, changed: string[]): Promise<boolean> {
-  const { deps, chosen, say } = ctx
-  const fresh = await resolveEnvironment(
-    chosen.manifest,
-    chosen.environment,
-    deps.providers,
-    chosen.context,
-  )
+  const { say } = ctx
+  const fresh = await resolveAll(ctx)
   if (!fresh.ok) {
     say(
       `Till: ${changed.join(', ')} changed, but ${summary(fresh)} The command keeps the old values.`,
@@ -296,15 +296,15 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
   const ctx = makeContext(args, deps, chosen, command)
 
   const started = deps.now()
-  const result = await resolveEnvironment(
-    chosen.manifest,
-    chosen.environment,
-    deps.providers,
-    chosen.context,
-  )
+  const result = await resolveAll(ctx)
   if (!result.ok) return failedStart(ctx, result)
   announce(ctx, result, deps.now() - started)
 
+  return supervise(ctx, result, args.flags.has('watch'))
+}
+
+/** Starts the command, gives it the signals, and waits for its end. */
+async function supervise(ctx: RunContext, result: ResolveResult, watch: boolean): Promise<number> {
   const state: RunState = {
     child: start(ctx, result),
     result,
@@ -314,7 +314,7 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
   }
   const handlers = SIGNALS.map(signal => [signal, () => state.child.kill(signal)] as const)
   for (const [signal, handler] of handlers) process.on(signal, handler)
-  if (args.flags.has('watch')) void watchVersions(ctx, state)
+  if (watch) void watchVersions(ctx, state)
 
   const finished = new Promise<number>(resolve => (state.finish = resolve))
   void follow(state, state.child)
