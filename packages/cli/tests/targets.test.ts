@@ -69,6 +69,49 @@ describe('the Vercel target', () => {
   })
 })
 
+describe('the order of the writes', () => {
+  const order = (type: TargetModel['type'], options: Record<string, string>, list: unknown) => {
+    const { api, calls } = adapter(type, options, c =>
+      c.method === 'GET' ? { body: list } : undefined,
+    )
+    const names = () =>
+      calls
+        .filter(c => c.method !== 'GET')
+        .map(c =>
+          c.method === 'DELETE'
+            ? 'remove'
+            : JSON.stringify(c).includes('TILL_SYNC')
+              ? 'record'
+              : 'write',
+        )
+    return { run: () => api.apply(set, ['OLD'], record, { remove: [] }), names }
+  }
+  const old = { key: 'OLD', values: [{ id: 'i', value: 'x', context: 'production' }] }
+
+  it.each([
+    ['vercel', { project: 'p' }, { envs: [{ id: '1', key: 'OLD', target: ['production'] }] }, 1],
+    ['netlify', { account: 'a', site: 's' }, [old], 1],
+    ['render', {}, [], 2],
+  ] as const)('%s gets the record last', async (type, options, list, writes) => {
+    const { run, names } = order(type, options, list)
+    await run()
+    expect(names()).toEqual([...Array(writes).fill('write'), 'remove', 'record'])
+  })
+})
+
+describe('the Vercel answer to a write', () => {
+  it('stops before the record when the API refused a variable', async () => {
+    const failed = [{ error: { code: 'x', key: 'A', value: 'a1' } }]
+    const { api, calls } = adapter('vercel', { project: 'p' }, () => ({
+      body: { created: [], failed },
+    }))
+    await expect(api.apply(set, [], record, { remove: [] })).rejects.toThrow(
+      /^Vercel: write env vars: the API refused 1 of 2$/,
+    )
+    expect(JSON.stringify(calls)).not.toContain('TILL_SYNC')
+  })
+})
+
 describe('the Netlify target', () => {
   const N = 'https://api.netlify.com/api/v1/accounts/acme/env'
   const options = { account: 'acme', site: 's1' }
@@ -86,6 +129,17 @@ describe('the Netlify target', () => {
     ]
     const { api } = adapter('netlify', options, () => ({ body: list }))
     expect(await api.read()).toEqual({ names: new Set(['A', 'B', 'TILL_SYNC']), record })
+  })
+
+  it('removes the value of its own context only', async () => {
+    const list = [env('OLD', 'x', 'production'), env('SHARED', 'x', 'all')]
+    const { api, calls } = adapter('netlify', options, c =>
+      c.method === 'GET' ? { body: list } : undefined,
+    )
+    await api.apply([], ['OLD', 'SHARED'], record, { remove: [] })
+    expect(lines(calls).filter(l => l.startsWith('DELETE'))).toEqual([
+      `DELETE ${N}/OLD/value/OLD-production?site_id=s1`,
+    ])
   })
 
   it('creates the new variables in one call, and changes the others one by one', async () => {
