@@ -184,8 +184,8 @@ const PUBLIC_WORDS = /(PUBLIC|PUBLISHABLE|^VITE_|^NEXT_PUBLIC_|^EMBER_)/
 // common services. The case counts: `Asia/Tokyo` and the locale `sk_SK.UTF-8` are not secret.
 const SECRET_START =
   /^["']?([A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s:]*:.+@|eyJ|(sk|rk|whsec)[_-](?![Ss][Kk][.,:;@])\S{8}|gh[a-z]_|github_pat_|glpat-|xox[a-z]-|AKIA|ASIA[A-Z0-9]{12}|AIza)/
-// A key or a certificate.
-const SECRET_PART = /-----BEGIN /
+// A key or a certificate, and each value of more than one line: it can hold a file with a secret.
+const SECRET_PART = /-----BEGIN |\n/
 // `http://localhost:5173/@vite/client`: a port and a path, not a password.
 const PORT_PATH = /^(https?|wss?):\/\/[^/\s@:]+:\d{1,5}\/([^\s@]*\/)?@[^@]*$/
 // A JWT or a Google key. With a public name it is for the browser, as in Supabase and Firebase.
@@ -222,8 +222,9 @@ export function guess(name: string, value: string): Guess {
 }
 
 const DOTENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)?\s*$/
-// The start of a line with a key in capitals. A line of a PEM key can also end with `=`.
-const DOTENV_KEY = /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=(?!=?$)/
+// The start of a line with a key in capitals. A line of a PEM key can also end with `=`, and the last
+// line of a base64 text with `=="`.
+const DOTENV_KEY = /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=(?!=?$|=["']$)/
 const QUOTED = /^(["'])([\s\S]*?)\1\s*(?:#.*)?$/
 
 /** The value of a quoted text and the count of the next lines that it uses, or `undefined`. */
@@ -232,6 +233,8 @@ function readQuoted(first: string, next: string[]): { value: string; used: numbe
   let text = first
   for (let used = 0; used <= next.length; used++) {
     const match = QUOTED.exec(text)
+    // In a value of more than one line, the first mark is the end, as in the dotenv packages.
+    if (match && used > 0 && match[2]!.includes(match[1]!)) return undefined
     if (match) return { value: match[2]!, used }
     // A new key starts here: the quotation mark did not start a value of more than one line.
     if (used < next.length && DOTENV_KEY.test(next[used]!)) return undefined

@@ -1841,14 +1841,40 @@ describe('till init and the value of a key', () => {
     ['a URL and a quotation mark with no end', 'DB="postgres://app:hunter2@db/app\nA=1'],
     ['a token and a quotation mark with no end', "STRIPE='sk_live_hunter2\nA=1"],
     ['a private key in a JSON text', `SA={"k":"-----BEGIN PRIVATE KEY-----\\nhunter2"}`],
+    ['a JSON text of more than one line', `SA='{\n  "password": "hunter2"\n}'`],
+    ['a file of more than one line', 'NPMRC="registry=https://r.test\n//r.test/:_auth=hunter2"'],
     ['a name with COM before PASSWORD', 'TELECOMPASSWORD=hunter2'],
+    ['base64 text of two lines', 'BLOB="hunter2\nQQ=="'],
     ['a public name', 'NEXT_PUBLIC_API=https://app:hunter2@api.acme.test'],
     ['a public name and a key of a server', 'NEXT_PUBLIC_STRIPE=sk_live_hunter2'],
+    ['a public name and more than one line', 'NEXT_PUBLIC_A="eyJhbGci\npassword: hunter2"'],
   ])('writes a reference for %s', async (_what, env) => {
     const { code, text, all } = await initFrom(`${env}\n`)
     expect(code).toBe(0)
     expect(text).toContain('    kind: secret\n')
     expect(text! + all).not.toContain('hunter2')
+  })
+
+  it.each([
+    ['a key that is not in capitals', "db_password='hunter2'"],
+    ['a key with a comment', "db_password='hunter2' # for the db"],
+    ['a key with no marks', "db_password=hunter2\nlabel='x'"],
+  ])('does not read %s into a value whose quotation mark has no end', async (_what, next) => {
+    // A key name that is not in capitals is not valid in till.yml, so there is no file.
+    const { code, text, all } = await initFrom(`MOTTO='tis the season\n${next}\n`)
+    expect(code).toBe(1)
+    expect(text).toBeUndefined()
+    expect(all).not.toContain('hunter2')
+  })
+
+  it('reads the next lines apart when a quotation mark has no end', () => {
+    expect(parseDotenv("MOTTO='tis the season\ndb-password='hunter2'\n# old: 'hunter2'")).toEqual([
+      ['MOTTO', "'tis the season"],
+    ])
+    expect(parseDotenv(`A="open\nsay "hi"\nB="x\ny=1\nz=="`)).toEqual([
+      ['A', '"open'],
+      ['B', 'x\ny=1\nz=='],
+    ])
   })
 })
 
