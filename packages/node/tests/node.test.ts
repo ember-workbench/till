@@ -9,6 +9,7 @@ import type { Provider, Reference } from '@till-ts/core'
 import {
   defineManifest,
   int,
+  json,
   oneOf,
   publicKey,
   secret,
@@ -27,6 +28,7 @@ import {
   load,
   publicValues,
   tillPublicJson,
+  type LoadOptions,
 } from '../src/index.js'
 import { sendIndex, tillPublic as expressPublic } from '../src/express.js'
 import { tillPublic as fastifyPublic } from '../src/fastify.js'
@@ -376,6 +378,209 @@ describe('load() errors and refresh', () => {
   })
 })
 
+describe('load() names where the values came from', () => {
+  const small = defineManifest({
+    NEEDED: secret(string),
+    MAYBE: server(string, undefined, { optional: true }),
+  })
+  const smallYaml = `version: 1
+environments: { local: { local: true }, prod: {} }
+keys:
+  NEEDED: { kind: secret, local: a }
+  MAYBE: { kind: server, optional: true }
+`.replace('local: a }', 'local: a, prod: aws-sm://x }')
+
+  function smallProject() {
+    const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
+    writeFileSync(join(dir, 'till.yml'), smallYaml)
+    return dir
+  }
+
+  it('chooses the env option, then TILL_ENV, then the first local one, then development', async () => {
+    const empty = mkdtempSync(join(tmpdir(), 'till-node-'))
+    const environment = async (options: Parameters<typeof load>[1]) =>
+      (await load(small, { mode: 'env', ...options })).environment
+    const source = { NEEDED: 'a', TILL_ENV: 'from-env' }
+    expect(await environment({ env: 'given', source, cwd: smallProject() })).toBe('given')
+    expect(await environment({ source, cwd: smallProject() })).toBe('from-env')
+    expect(await environment({ source: { NEEDED: 'a' }, cwd: smallProject() })).toBe('local')
+    expect(await environment({ source: { NEEDED: 'a' }, cwd: empty })).toBe('development')
+  })
+
+  it('counts the keys with a value in the boot line of the stores', async () => {
+    const lines: string[] = []
+    const log = (line: string) => lines.push(line)
+    const dir = smallProject()
+    // TILL_MANIFEST gives the path, and the search does not start in the directory.
+    const source = { TILL_MANIFEST: join(dir, 'till.yml') }
+    const env = await load(small, { source, cwd: tmpdir(), log })
+    expect([env.source, env.environment]).toEqual(['stores', 'local'])
+    expect(lines).toEqual(['Till: 1 key present from the stores, types valid (local)'])
+  })
+
+  it('gives the hint for each source when a key is missing', async () => {
+    const message = async (options: Parameters<typeof load>[1]) =>
+      load(defineManifest({ ...small.keys, OTHER: secret(string) }), options).then(
+        () => '',
+        (e: Error) => e.message,
+      )
+    expect(await message({ source: {}, cwd: smallProject() })).toMatch(
+      /for local\n {2}OTHER .*\nRun `till check -e local`\.$/,
+    )
+    expect(await message({ mode: 'env', env: 'x', source: { NEEDED: 'a' } })).toMatch(
+      /for x\n {2}OTHER .*\nRun the app under `till run`, or set the env vars\.$/,
+    )
+  })
+
+  it('reads nothing for an unknown key, and gives the hint again when a refresh fails', async () => {
+    const source: Record<string, string | undefined> = { NEEDED: 'a' }
+    const env = await load(small, { mode: 'env', env: 'x', source })
+    source.NEEDED = undefined
+    expect(await env.refresh(['NOT_A_KEY'])).toEqual([])
+    await expect(env.refresh(['NOT_A_KEY', 'NEEDED'])).rejects.toThrow(
+      /1 key is missing for x\n.*\nRun the app under `till run`/,
+    )
+    source.NEEDED = 'b'
+    expect((await env.refresh(['NOT_A_KEY', 'NEEDED'])).map(c => c.key)).toEqual(['NEEDED'])
+  })
+})
+
+describe('a store value that does not have its type', () => {
+  const typed = defineManifest({ PORT: server(int, 80), NAME: server(string) })
+  const yaml = `version: 1
+environments: { prod: {} }
+keys:
+  PORT: { kind: server, type: int, default: 80, prod: 'aws-sm://port' }
+  NAME: { kind: server, prod: 'aws-sm://name' }
+`
+  const start = async (port: string, options: LoadOptions = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
+    writeFileSync(join(dir, 'till.yml'), yaml)
+    const aws = store({
+      'aws-sm://port': { value: port, version: 'v1' },
+      'aws-sm://name': { value: 'a', version: 'v1' },
+    })
+    const env = load(typed, {
+      env: 'prod',
+      source: {},
+      cwd: dir,
+      providers: { 'aws-sm': aws.provider },
+      ...options,
+    })
+    return { aws, env }
+  }
+
+  it('stops load, and does not become the default', async () => {
+    const error = await (await start('sk_not_a_port')).env.catch(e => e)
+    expect(error).toBeInstanceOf(TillMissingKeysError)
+    expect(error.message).toContain('1 key is not valid for prod')
+    expect(error.message).toContain('int: the value is not an integer')
+    expect(error.message).not.toContain('sk_not_a_port')
+  })
+
+  it('stops a refresh, and keeps the old value', async () => {
+    const { aws, env: loading } = await start('8080')
+    const env = await loading
+    aws.data['aws-sm://port'] = { value: 'bad', version: 'v2' }
+    await expect(env.refresh(['PORT'])).rejects.toThrow('1 key is not valid')
+    expect(env.PORT).toBe(8080)
+    aws.data['aws-sm://port'] = { value: '9090', version: 'v2' }
+    expect((await env.refresh(['PORT'])).map(c => c.key)).toEqual(['PORT'])
+    expect(env.PORT).toBe(9090)
+  })
+
+  it.each([
+    ['has a value of the wrong type', { value: 'bad', version: 'v2' }],
+    // The store describes the key, but it does not give the value.
+    ['cannot be read', { value: undefined as unknown as string, version: 'v2' }],
+  ])('does not stop the watch of the other keys when one key %s', async (_case, port) => {
+    const { aws, env: loading } = await start('8080', { watch: { interval: 5 } })
+    const env = await loading
+    const changed = new Promise<string[]>(resolve =>
+      env.on('change', c => resolve(c.map(x => x.key))),
+    )
+    if (port.value === undefined) {
+      const { resolve } = aws.provider
+      aws.provider.resolve = async (refs, context) => {
+        const found = await resolve(refs, context)
+        if (found.has('aws-sm://port'))
+          found.set('aws-sm://port', { ok: false, error: storeError('access_denied', 'x') })
+        return found
+      }
+    }
+    aws.data['aws-sm://port'] = port
+    aws.data['aws-sm://name'] = { value: 'b', version: 'v2' }
+    expect(await changed).toEqual(['NAME'])
+    expect([env.NAME, env.PORT]).toEqual(['b', 8080])
+    env.close()
+  })
+})
+
+describe('a refresh of one key', () => {
+  it('keeps a json key that holds a string', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'till-node-'))
+    writeFileSync(
+      join(dir, 'till.yml'),
+      `version: 1
+environments: { prod: {} }
+keys:
+  THEME: { kind: public, type: json, prod: '"dark"' }
+  NAME: { kind: server, prod: 'aws-sm://name' }
+`,
+    )
+    const aws = store({ 'aws-sm://name': { value: 'a', version: 'v1' } })
+    const env = await load(defineManifest({ THEME: publicKey(json), NAME: server(string) }), {
+      env: 'prod',
+      source: {},
+      cwd: dir,
+      providers: { 'aws-sm': aws.provider },
+    })
+    aws.data['aws-sm://name'] = { value: 'b', version: 'v2' }
+    expect((await env.refresh(['NAME'])).map(c => c.key)).toEqual(['NAME'])
+    expect([env.THEME, env.NAME]).toEqual(['dark', 'b'])
+  })
+})
+
+describe('a watch with a key that the store does not describe', () => {
+  it('still reads the other keys', async () => {
+    const aws = prodStore()
+    const env = await load(manifest, {
+      env: 'production',
+      source: {},
+      cwd: project(),
+      providers: { 'aws-sm': aws.provider },
+      watch: { interval: 5 },
+    })
+    const changed = new Promise<string[]>(resolve =>
+      env.on('change', c => resolve(c.map(x => x.key))),
+    )
+    delete aws.data['aws-sm://acme/app#stripe']
+    aws.data['aws-sm://acme/app#pk'] = { value: 'pk_live_456', version: 'v2' }
+    expect(await changed).toEqual(['STRIPE_PUBLISHABLE_KEY'])
+    expect(env.STRIPE_SECRET_KEY).toBe('sk_live_abcdefghijkl')
+    env.close()
+  })
+
+  it('reads the value again when only describe fails', async () => {
+    const aws = prodStore()
+    aws.provider.describe = async refs =>
+      new Map(refs.map(r => [r.raw, { ok: false, error: storeError('access_denied', 'x') }]))
+    const env = await load(manifest, {
+      env: 'production',
+      source: {},
+      cwd: project(),
+      providers: { 'aws-sm': aws.provider },
+      watch: { interval: 5 },
+    })
+    const changed = new Promise<string[]>(resolve =>
+      env.on('change', c => resolve(c.map(x => x.key))),
+    )
+    aws.data['aws-sm://acme/app#pk'] = { value: 'pk_live_456', version: 'v2' }
+    expect(await changed).toEqual(['STRIPE_PUBLISHABLE_KEY'])
+    env.close()
+  })
+})
+
 describe('the public config', () => {
   const page =
     '<html><head><script type="application/json" id="till-public"></script></head><body></body></html>'
@@ -456,6 +661,37 @@ describe('the public config', () => {
       env,
     )
     expect(await json.text()).toBe('{}')
+  })
+
+  it('does not give the old length of the page to Hono', async () => {
+    const env = await load(manifest, { source: SOURCE })
+    // The setter of the Hono context copies the headers of the response that it replaces.
+    let current: Response | undefined = new Response(page, {
+      headers: { 'content-type': 'text/html', 'content-length': String(page.length) },
+    })
+    const c = {
+      get res(): Response {
+        return current!
+      },
+      set res(next: Response | undefined) {
+        if (current && next)
+          for (const [name, value] of current.headers)
+            if (name !== 'content-type') next.headers.set(name, value)
+        current = next
+      },
+    }
+    await honoPublic(env)(c as { res: Response }, async () => undefined)
+    expect(c.res.headers.get('content-length')).toBeNull()
+    expect(await c.res.text()).toContain('pk_live_123')
+  })
+
+  it('gives back a response with no body', async () => {
+    const env = await load(manifest, { source: SOURCE })
+    const response = new Response(null, {
+      status: 304,
+      headers: { 'content-type': 'text/html' },
+    })
+    expect(await injectPublicResponse(response, env)).toBe(response)
   })
 
   it('gives a NestJS middleware class', async () => {
