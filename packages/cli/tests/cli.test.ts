@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -8,8 +10,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import type { Provider, Reference } from '@till-ts/core'
 import { storeError } from '@till-ts/core'
+import { parseManifest } from '@till-ts/core/manifest'
 
-import { eventReply } from '../src/commands/watch.js'
+import { createAlarm, eventReply } from '../src/commands/watch.js'
+import { parseArgs } from '../src/context.js'
 import type { Deps } from '../src/index.js'
 import { HELP, main, markerName, parseDotenv, planSync, redactor } from '../src/index.js'
 
@@ -162,6 +166,26 @@ function world(env: Record<string, string> = {}, routes: Record<string, unknown>
   }
   return { deps, out, err, aws, op, fetched, spawned, all: () => out.text + err.text }
 }
+
+/** A port that nothing listens on now. */
+async function freePort(): Promise<number> {
+  const server = createServer()
+  await new Promise<void>(resolve => server.listen(0, resolve))
+  const { port } = server.address() as AddressInfo
+  await new Promise(resolve => server.close(resolve))
+  return port
+}
+
+/** Sends a body to a local port, and gives the status of the answer. */
+const post = (port: number, body: string) =>
+  new Promise<number | undefined>((resolve, reject) => {
+    const sent = request({ port, method: 'POST' }, answer => {
+      answer.resume()
+      resolve(answer.statusCode)
+    })
+    sent.on('error', reject)
+    sent.end(body)
+  })
 
 const noValueIn = (text: string) => {
   for (const value of Object.values(SECRETS).filter(v => v.length >= 8))
@@ -486,6 +510,19 @@ describe('the sync plan', () => {
     expect(plan.change.map(d => d.key)).toEqual(['A'])
     expect(plan.same.map(d => d.key)).toEqual(['B'])
     expect(plan.remove).toEqual(['OLD'])
+  })
+
+  it('keeps a key that sync wrote in the record, until --prune removes it', async () => {
+    const state = {
+      names: new Set(['A', 'B', 'OLD']),
+      record: { v: 1 as const, env: 'p', keys: { A: 'v1', OLD: 'v1', GONE: 'v1' } },
+    }
+    const keep = await planSync('p', desired, state, { readsRecord: true, prune: false })
+    expect(keep.record.keys).toEqual({ A: 'v2', B: 'v1', OLD: 'v1' })
+    expect(keep.remove).toEqual([])
+    const prune = await planSync('p', desired, state, { readsRecord: true, prune: true })
+    expect(prune.record.keys).toEqual({ A: 'v2', B: 'v1' })
+    expect(prune.remove).toEqual(['OLD'])
   })
 
   it('never removes a variable that sync did not write', async () => {
@@ -874,6 +911,36 @@ describe('till sync, in more detail', () => {
     expect(w.out.text).toContain('Heroku restarts the dynos of the app with the new values.')
   })
 
+  it('removes nothing with no --prune, and keeps the key in the record', async () => {
+    const vars = {
+      ...current,
+      OLD: 'x',
+      TILL_SYNC: record({ ...current, OLD: 'v1', WEB_CONCURRENCY: 'v0' }),
+    }
+    let patched: Record<string, string | null> = {}
+    const routes = {
+      [`GET ${heroku}`]: vars,
+      [`PATCH ${heroku}`]: (body: Record<string, string | null>) => (patched = body),
+    }
+    const w = world({ HEROKU_API_KEY: 'hk' }, routes)
+    expect(await main(['sync', 'heroku', '-e', 'production'], w.deps)).toBe(0)
+    expect(Object.keys(patched).sort()).toEqual(['TILL_SYNC', 'WEB_CONCURRENCY'])
+    expect(JSON.parse(patched.TILL_SYNC!)).toMatchObject({ keys: { ...current, OLD: 'v1' } })
+  })
+
+  it('fails when the first of two environments fails, and syncs the second', async () => {
+    writeManifest(
+      MANIFEST.replace(
+        '      production: acme-prod\n',
+        '      development: dev\n      production: acme-prod\n',
+      ),
+    )
+    const w = world({ HEROKU_API_KEY: 'hk' })
+    w.deps.providers = { 'aws-sm': w.aws.provider }
+    expect(await main(['sync', 'heroku'], w.deps)).toBe(1)
+    expect(w.fetched.map(f => f.method)).toEqual(['GET', 'PATCH'])
+  })
+
   it('warns that --prune removes nothing on a target with no record', async () => {
     const routes = {
       'POST https://api.fly.io/graphql': () => ({ data: { app: { secrets: [] } } }),
@@ -901,7 +968,7 @@ describe('till watch', () => {
     const w = world()
     expect(await main(['watch', '-e', 'production', '--once', '--dry-run'], w.deps)).toBe(0)
     expect(w.out.text).toBe(
-      `till watch · production · dry run · ${HEADER}  ✓ 4 versions read. Public config sent.\n`,
+      `till watch · production · dry run · ${HEADER}  ✓ 4 versions read. Dry run: nothing sent.\n`,
     )
     expect(w.fetched).toHaveLength(0)
   })
@@ -917,6 +984,30 @@ describe('till watch', () => {
       'POST https://live.example/dovetail/till/publish',
     ])
     noValueIn(JSON.stringify(w.fetched))
+  })
+
+  it('takes the interval of the option, then of the live section, then one minute', async () => {
+    const first = async (argv: string[]) => {
+      const w = world({ LIVE_TOKEN: 'tok' })
+      let time = 0
+      w.deps.sleep = async ms => {
+        time = ms
+        throw new Error('stop')
+      }
+      expect(await main(['watch', '-e', 'production', ...argv], w.deps)).toBe(1)
+      return time
+    }
+    expect(await first(['--dry-run'])).toBe(60_000)
+    writeManifest(live('  interval: 30s\n'))
+    expect(await first([])).toBe(30_000)
+    expect(await first(['--interval', '5s'])).toBe(5000)
+  })
+
+  it('sends nothing with --dry-run, also with a live section', async () => {
+    writeManifest(live())
+    const w = world({ LIVE_TOKEN: 'tok' })
+    expect(await main(['watch', '-e', 'production', '--once', '--dry-run'], w.deps)).toBe(0)
+    expect(w.fetched).toEqual([])
   })
 
   it('needs the token env var of the live section', async () => {
@@ -950,10 +1041,79 @@ describe('till watch', () => {
   it('prints the error of a poll, and goes on', async () => {
     writeManifest(live())
     const w = world({ LIVE_TOKEN: 'tok' })
+    let sleeps = 0
+    w.deps.sleep = async () => {
+      if (++sleeps === 3) throw new Error('stop')
+    }
     w.deps.fetch = (async () => new Response('', { status: 500 })) as typeof fetch
-    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(0)
+    expect(await main(['watch', '-e', 'production'], w.deps)).toBe(1)
+    expect(sleeps).toBe(3)
     expect(w.err.text).toMatch(/✗ \w+Error: .*500/)
-    expect(w.out.text).toContain('versions read')
+  })
+
+  it('fails with --once when the poll fails, and does not say that it sent', async () => {
+    writeManifest(live())
+    const w = world({ LIVE_TOKEN: 'tok' })
+    w.deps.fetch = (async () => new Response('', { status: 500 })) as typeof fetch
+    expect(await main(['watch', '-e', 'production', '--once'], w.deps)).toBe(1)
+    expect(w.err.text).toMatch(/✗ \w+Error: .*500/)
+    expect(w.out.text).not.toContain('sent')
+  })
+})
+
+describe('the store events of till watch', () => {
+  it('keeps an event that comes when nothing waits', async () => {
+    const alarm = createAlarm()
+    let sleeps = 0
+    const sleep = async () => void sleeps++
+    const never = () => new Promise<void>(() => undefined)
+    alarm.ring()
+    alarm.ring()
+    await alarm.wait(never)
+    await alarm.wait(sleep)
+    expect(sleeps).toBe(1)
+    const waits = alarm.wait(never)
+    alarm.ring()
+    await waits
+    await alarm.wait(sleep)
+    expect(sleeps).toBe(2)
+  })
+
+  it('polls again at once for an event that comes during a poll', async () => {
+    writeManifest(`${MANIFEST}live:\n  publish: neon\n  url: http://x\n  token: env:T\n`)
+    const w = world({ T: 't' })
+    const port = await freePort()
+    const describe = w.aws.provider.describe
+    let polls = 0
+    w.aws.provider.describe = async (references, context) => {
+      if (++polls === 2) await post(port, '[]')
+      return describe(references, context)
+    }
+    let sleeps = 0
+    w.deps.sleep = () => {
+      sleeps++
+      if (sleeps === 1) return Promise.resolve()
+      // Only an event can end this wait, and the third poll ends the test.
+      return new Promise((_, reject) => setTimeout(() => reject(new Error(`polls ${polls}`)), 200))
+    }
+    expect(await main(['watch', '-e', 'production', '--listen', String(port)], w.deps)).toBe(1)
+    expect(w.err.text).toContain('Error: polls 3')
+  })
+
+  it('refuses an event with a large body', async () => {
+    const w = world()
+    const port = await freePort()
+    w.deps.sleep = () =>
+      new Promise((_, reject) => setTimeout(() => reject(new Error('stop')), 200))
+    const running = main(
+      ['watch', '-e', 'production', '--dry-run', '--listen', String(port)],
+      w.deps,
+    )
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(await post(port, 'x'.repeat(2 * 1024 * 1024))).toBe(413)
+    expect(await post(port, '[]')).toBe(204)
+    expect(await running).toBe(1)
+    expect(w.out.text).toContain(`  listen on :${port} for store events\n`)
   })
 })
 
@@ -1174,6 +1334,28 @@ describe('till run --watch', () => {
     expect(w.err.text).toContain('Till: DATABASE_URL changed. Run touch reload.')
   })
 
+  it('masks the secrets in the output of the --on-change command', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const stdio: unknown[] = []
+    const spawn = w.deps.spawn
+    w.deps.spawn = (command, args, options) => {
+      stdio.push(options.stdio)
+      const child = spawn(command, args, options) as unknown as Child
+      if (options.shell === true) child.stdout.end(`${SECRETS['aws-sm://acme/app#stripe']}\n`)
+      return child as unknown as ReturnType<Deps['spawn']>
+    }
+    sleeps(w, n => {
+      if (n === 1) changeDatabase(w)
+      if (n === 2) setTimeout(() => children[0]!.emit('exit', 0, null), 5)
+      if (n > 2) children[0]!.emit('exit', 0, null)
+    })
+    const argv = ['run', '-e', 'production', '--watch', '--redact', '--on-change', 'print']
+    expect(await main([...argv, '--', 'node'], w.deps)).toBe(0)
+    expect(stdio).toEqual(Array(2).fill(['inherit', 'pipe', 'pipe']))
+    expect(w.out.text).toBe('[till:STRIPE_SECRET_KEY]\n')
+  })
+
   it('keeps the old values when the new values do not pass', async () => {
     const w = world()
     const children = livingChildren(w)
@@ -1195,6 +1377,78 @@ describe('till run --watch', () => {
     )
   })
 
+  it('says when the command cannot start, and gives the exit code of a shell', async () => {
+    for (const [code, expected] of [
+      ['ENOENT', 127],
+      ['EACCES', 126],
+    ] as const) {
+      const w = world()
+      const children = livingChildren(w)
+      const started = main(['run', '-e', 'production', '--quiet', '--', 'nope'], w.deps)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      children[0]!.emit('error', Object.assign(new Error(`spawn nope ${code}`), { code }))
+      expect(await started).toBe(expected)
+      expect(w.err.text).toBe(`till run: nope cannot start (${code})\n`)
+    }
+  })
+
+  it('does not end when a signal cannot reach a command that runs', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const started = main(['run', '-e', 'production', '--', 'node'], w.deps)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const child = children[0]! as Child & { pid?: number }
+    child.pid = 7
+    child.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' }))
+    child.emit('exit', 5, null)
+    expect(await started).toBe(5)
+  })
+
+  it('reads the values again at the next interval after a store error', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    sleeps(w, n => {
+      if (n === 1) {
+        changeDatabase(w)
+        delete SECRETS['aws-sm://acme/app#stripe']
+      }
+      if (n === 2) SECRETS['aws-sm://acme/app#stripe'] = 'sk_live_51HxQabcdefghijklmnop'
+      if (n === 4) children[1]!.emit('exit', 0, null)
+      if (n > 8) children[0]!.emit('exit', 9, null)
+    })
+    try {
+      expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
+    } finally {
+      SECRETS['aws-sm://acme/app#stripe'] = 'sk_live_51HxQabcdefghijklmnop'
+    }
+    expect(w.spawned).toHaveLength(2)
+    expect(w.err.text).toContain('Till: DATABASE_URL changed. Restart node')
+  })
+
+  it('does not restart for a key that the store did not describe one time', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const describe = w.aws.provider.describe
+    let failing = false
+    w.aws.provider.describe = async (references, context) => {
+      const answers = await describe(references, context)
+      if (failing)
+        answers.set('aws-sm://acme/app#stripe', {
+          ok: false,
+          error: storeError('unavailable', 'x'),
+        })
+      return answers
+    }
+    const changed = () => w.err.text.match(/Till: .* changed/g)
+    sleeps(w, n => {
+      failing = n === 1
+      if (n === 1) changeDatabase(w)
+      if (n === 4) children.at(-1)!.emit('exit', 0, null)
+    })
+    expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
+    expect(changed()).toEqual(['Till: DATABASE_URL changed'])
+  })
+
   it('does nothing when no version changes', async () => {
     const w = world()
     const children = livingChildren(w)
@@ -1204,6 +1458,23 @@ describe('till run --watch', () => {
     expect(await main(['run', '-e', 'production', '--watch', '--', 'node'], w.deps)).toBe(0)
     expect(times).toEqual([60_000, 60_000])
     expect(w.spawned).toHaveLength(1)
+  })
+
+  it('gives a signal to the command that runs now, and then removes its handlers', async () => {
+    const w = world()
+    const children = livingChildren(w)
+    const before = process.listenerCount('SIGHUP')
+    const started = main(['run', '-e', 'production', 'node', 'app.js'], w.deps)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(w.spawned).toMatchObject([{ command: 'node', args: ['app.js'] }])
+    expect(process.listenerCount('SIGHUP')).toBe(before + 1)
+    const signals: (string | undefined)[] = []
+    children[0]!.kill = signal => void signals.push(signal)
+    for (const listener of process.listeners('SIGHUP').slice(before)) listener('SIGHUP')
+    expect(signals).toEqual(['SIGHUP'])
+    children[0]!.emit('exit', null, 'SIGHUP')
+    expect(await started).toBe(129)
+    expect(process.listenerCount('SIGHUP')).toBe(before)
   })
 
   it('ends with the exit code of the command, or 128 plus the signal', async () => {
@@ -1310,6 +1581,36 @@ describe('till scan, in more detail', () => {
     expect(w.out.text).toContain('0 secret values, 0 found')
   })
 
+  it('fails when a store does not give a secret value, and names the key', async () => {
+    await build('const mode = "hosted"')
+    const w = world()
+    delete SECRETS['aws-sm://acme/app#stripe']
+    try {
+      expect(await main(['scan', 'dist', '-e', 'production'], w.deps)).toBe(1)
+    } finally {
+      SECRETS['aws-sm://acme/app#stripe'] = stripe
+    }
+    expect(w.out.text).toBe('[till] scan of dist: 1 secret value, 0 found\n')
+    expect(w.err.text).toBe(
+      '[till] 1 secret value cannot be read, so the scan did not look for it:\n' +
+        '  ✗ STRIPE_SECRET_KEY  aws-sm://acme/app#stripe is not in the store\n',
+    )
+  })
+
+  it('says that it does not look for a short value', async () => {
+    await build('const k = "abc"')
+    const w = world({ STRIPE_SECRET_KEY: 'abc', DATABASE_URL: 'abc' })
+    expect(await main(['scan', 'dist', '--from-env'], w.deps)).toBe(0)
+    expect(w.err.text).toBe(
+      '[till] 2 secret values are shorter than 8 characters. The scan does not look for them.\n',
+    )
+    const one = world({ STRIPE_SECRET_KEY: 'abc' })
+    expect(await main(['scan', 'dist', '--from-env'], one.deps)).toBe(0)
+    expect(one.err.text).toContain(
+      '1 secret value is shorter than 8 characters. The scan does not look for it.',
+    )
+  })
+
   it('names the form of a value that is not plain text', async () => {
     await build(
       `const k = "${encodeURIComponent('postgres://app:hunter2-long-password@db.internal:5432/app')}"`,
@@ -1396,5 +1697,256 @@ describe('the sync plan, in more detail', () => {
     expect(plan.same.map(d => d.key)).toEqual(['A'])
     expect(plan.marker).toEqual({ remove: [] })
     expect(plan.note).toContain('--prune removes nothing')
+  })
+})
+
+describe('the redactor and a secret of more than one line', () => {
+  const PEM = '-----BEGIN KEY-----\nMIIabcd\nEFGHijk\n-----END KEY-----'
+  const secrets = [
+    { key: 'PEM', value: PEM },
+    { key: 'ONE', value: 'KEY--x' },
+  ]
+
+  it('masks it wherever the output is cut', () => {
+    const text = `start\n${PEM}\nmiddle KEY--x ${PEM} end`
+    for (let size = 1; size <= text.length; size++) {
+      const mask = redactor(secrets)
+      let out = ''
+      for (let at = 0; at < text.length; at += size) out += mask.push(text.slice(at, at + size))
+      out += mask.end()
+      expect(out, `chunks of ${size}`).toBe('start\n[till:PEM]\nmiddle [till:ONE] [till:PEM] end')
+    }
+  })
+
+  it('does not hold a line that no secret can start', () => {
+    const mask = redactor(secrets)
+    expect(mask.push('one\ntwo\n')).toBe('one\ntwo\n')
+    expect(mask.push('-----BEGIN KEY-----\n')).toBe('')
+    expect(mask.push('other\n')).toBe('-----BEGIN KEY-----\nother\n')
+    expect(mask.end()).toBe('')
+  })
+})
+
+describe('an answer or a token that is not good', () => {
+  const heroku = ['sync', 'heroku', '-e', 'production', '--plan']
+
+  it('does not show a token that an HTTP header cannot hold', async () => {
+    for (const token of ['hk-token\nsecond', 'hk-token\u2026', 'hk-token\0']) {
+      const w = world({ HEROKU_API_KEY: token })
+      w.deps.fetch = (async (_url: string, init?: RequestInit) => {
+        new Headers(init?.headers)
+        return new Response('{}')
+      }) as typeof fetch
+      expect(await main(heroku, w.deps)).toBe(1)
+      expect(w.all()).not.toContain('hk-token')
+      expect(w.err.text).toContain(
+        'target heroku: the token has a character that an HTTP header cannot hold',
+      )
+    }
+  })
+
+  it('takes a token with white space at its end, as an HTTP header does', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk-token\r\n' })
+    expect(await main(heroku, w.deps)).toBe(0)
+  })
+
+  it('does not show the text of an answer that is not JSON', async () => {
+    const w = world({ HEROKU_API_KEY: 'hk' })
+    w.deps.fetch = (async () => new Response('sk_live_x"')) as typeof fetch
+    expect(await main(heroku, w.deps)).toBe(1)
+    expect(w.err.text).toBe(
+      'till sync: TargetError: Heroku: read config vars: the API gave an answer that is not JSON\n',
+    )
+  })
+})
+
+describe('till init and a secret with a name that does not say so', () => {
+  it('writes no value that looks like a secret', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'till-init-'))
+    const w = world()
+    w.deps.cwd = folder
+    const secrets = {
+      SMTP_PASS: 'hunter2',
+      DB_PWD: 'hunter2',
+      REDIS_URL: 'redis://:hunter2@cache:6379',
+      MONGO_URI: 'mongodb://app:hunter2@db/app',
+      STRIPE_SK: 'sk_live_hunter2',
+      GH: 'ghp_hunter2',
+      AWS_ID: 'AKIAHUNTER2',
+      SESSION: 'eyJhbGciOiJIUzI1NiJ9.hunter2',
+      CERT: '-----BEGIN PRIVATE KEY-----hunter2',
+    }
+    const settings = { API_HOST: 'https://api.acme.test', EMAIL_URL: 'https://x.test/a@b' }
+    const entries = Object.entries({ ...secrets, ...settings })
+    writeFileSync(join(folder, '.env'), entries.map(([k, v]) => `${k}=${v}\n`).join(''))
+    expect(await main(['init', '--from', '.env'], w.deps)).toBe(0)
+    const text = readFileSync(join(folder, 'till.yml'), 'utf8')
+    expect(text + w.all()).not.toMatch(/hunter2/i)
+    expect(text).toContain('default: https://api.acme.test')
+    expect(w.out.text).toContain('9 secrets now have a reference')
+  })
+})
+
+describe('till init and the value of a key', () => {
+  /** Runs `till init --from .env` in a new folder. `text` is `undefined` with no till.yml. */
+  async function initFrom(env: string) {
+    const folder = mkdtempSync(join(tmpdir(), 'till-init-'))
+    const w = world()
+    w.deps.cwd = folder
+    writeFileSync(join(folder, '.env'), env)
+    const code = await main(['init', '--from', '.env'], w.deps)
+    const file = join(folder, 'till.yml')
+    const text = existsSync(file) ? readFileSync(file, 'utf8') : undefined
+    return { code, text, keys: parseManifest(text ?? '').manifest?.keys, all: w.all() }
+  }
+
+  it.each([
+    ['TZ', 'Asia/Tokyo'],
+    ['GCP_REGION', 'asia-northeast1'],
+    ['GCS_LOCATION', 'ASIA'],
+    ['MARKET', 'ASIAPACIFIC'],
+    ['DEFAULT_LOCALE', 'sk_SK'],
+    ['LANG', 'sk_SK.UTF-8'],
+    ['LANGUAGE', 'sk_SK:sk:en'],
+    ['LOCALES', 'sk-sk,cs-cz,en-gb'],
+    ['COMPASS_URL', 'https://compass.acme.test'],
+    ['PASSENGER_LIMIT', '30'],
+    ['BYPASS_CACHE', 'true'],
+    ['FTP_PASSIVE', 'true'],
+    ['ASSET_URL', 'http://localhost:5173/@vite/client'],
+    ['NPM_REGISTRY', 'https://npm.acme.test:4873/npm/@acme'],
+    ['LOGIN_URL', 'ssh://git@git.acme.test:22/acme/app.git'],
+  ])('keeps the setting %s=%s as a server key with its value', async (name, value) => {
+    const { keys } = await initFrom(`${name}=${value}\n`)
+    expect(keys).toEqual([expect.objectContaining({ name, kind: 'server', default: value })])
+  })
+
+  it.each([
+    ['NEXT_PUBLIC_SUPABASE_ANON_KEY', 'eyJhbGciOiJIUzI1NiJ9.e30.c2ln'],
+    ['VITE_FIREBASE_API_KEY', 'AIzaSyExample'],
+    ['VITE_DEV_SERVER', 'http://localhost:5173/@vite/client'],
+  ])('keeps %s=%s public: its name and its value are for the browser', async (name, value) => {
+    const { keys } = await initFrom(`${name}=${value}\n`)
+    expect(keys).toEqual([expect.objectContaining({ name, kind: 'public', default: value })])
+  })
+
+  it.each([
+    ['a password with a slash', 'CACHE_URL=redis://:hunt/er2@cache:6379'],
+    ['a password with digits and a slash', 'CACHE_URL=redis://app:12/hunter2@cache:6379'],
+    ['a password with a slash at its end', 'CACHE_URL=redis://app:12/@hunter2:6379'],
+    ['a password with a slash and an @', 'CACHE_URL=https://app:12/@hunter2/@cache'],
+    ['a password with a space', 'DB="postgres://app:hunter2 hunter2@db/app"'],
+    ['a user name with an @', 'DB=postgres://app@db:hunter2@db.acme.test/app'],
+    ['a scheme in capitals', 'DB=POSTGRES://app:hunter2@db/app'],
+    ['a URL and a quotation mark with no end', 'DB="postgres://app:hunter2@db/app\nA=1'],
+    ['a token and a quotation mark with no end', "STRIPE='sk_live_hunter2\nA=1"],
+    ['a private key in a JSON text', `SA={"k":"-----BEGIN PRIVATE KEY-----\\nhunter2"}`],
+    ['a JSON text of more than one line', `SA='{\n  "password": "hunter2"\n}'`],
+    ['a file of more than one line', 'NPMRC="registry=https://r.test\n//r.test/:_auth=hunter2"'],
+    ['a name with COM before PASSWORD', 'TELECOMPASSWORD=hunter2'],
+    ['base64 text of two lines', 'BLOB="hunter2\nQQ=="'],
+    ['a public name', 'NEXT_PUBLIC_API=https://app:hunter2@api.acme.test'],
+    ['a public name and a key of a server', 'NEXT_PUBLIC_STRIPE=sk_live_hunter2'],
+    ['a public name and more than one line', 'NEXT_PUBLIC_A="eyJhbGci\npassword: hunter2"'],
+  ])('writes a reference for %s', async (_what, env) => {
+    const { code, text, all } = await initFrom(`${env}\n`)
+    expect(code).toBe(0)
+    expect(text).toContain('    kind: secret\n')
+    expect(text! + all).not.toContain('hunter2')
+  })
+
+  it.each([
+    ['a key that is not in capitals', "db_password='hunter2'"],
+    ['a key with a comment', "db_password='hunter2' # for the db"],
+    ['a key with no marks', "db_password=hunter2\nlabel='x'"],
+  ])('does not read %s into a value whose quotation mark has no end', async (_what, next) => {
+    // A key name that is not in capitals is not valid in till.yml, so there is no file.
+    const { code, text, all } = await initFrom(`MOTTO='tis the season\n${next}\n`)
+    expect(code).toBe(1)
+    expect(text).toBeUndefined()
+    expect(all).not.toContain('hunter2')
+  })
+
+  it('reads the next lines apart when a quotation mark has no end', () => {
+    expect(parseDotenv("MOTTO='tis the season\ndb-password='hunter2'\n# old: 'hunter2'")).toEqual([
+      ['MOTTO', "'tis the season"],
+    ])
+    expect(parseDotenv(`A="open\nsay "hi"\nB="x\ny=1\nz=="`)).toEqual([
+      ['A', '"open'],
+      ['B', 'x\ny=1\nz=='],
+    ])
+  })
+})
+
+describe('parseDotenv, the quotation marks', () => {
+  it('removes the marks before a comment, and reads a value of more than one line', () => {
+    const text = [
+      'A="sk_live_x" # the key',
+      `B='b # c' # d`,
+      'C="-----BEGIN KEY-----',
+      'MIIabc==',
+      '-----END KEY-----"',
+      'D="a"b"',
+      'E="open',
+      'F=f',
+      `G=it's # g`,
+      'H=""',
+    ].join('\n')
+    expect(parseDotenv(text)).toEqual([
+      ['A', 'sk_live_x'],
+      ['B', 'b # c'],
+      ['C', '-----BEGIN KEY-----\nMIIabc==\n-----END KEY-----'],
+      ['D', 'a"b'],
+      ['E', '"open'],
+      ['F', 'f'],
+      ['G', "it's"],
+      ['H', ''],
+    ])
+  })
+})
+
+describe('the words of the command line', () => {
+  it('does not read a value for an option that takes none', async () => {
+    for (const argv of [
+      ['sync', 'heroku', '--prune=false'],
+      ['check', '--all=no'],
+    ]) {
+      const w = world({ HEROKU_API_KEY: 'hk' })
+      expect(await main(argv, w.deps)).toBe(2)
+      expect(w.err.text).toMatch(/--(prune|all) takes no value\n$/)
+      expect(w.fetched).toEqual([])
+    }
+  })
+
+  it('does not know a command with a name of Object.prototype', async () => {
+    for (const command of ['constructor', 'toString', '__proto__']) {
+      const w = world()
+      expect(await main([command], w.deps)).toBe(2)
+      expect(w.err.text).toBe(`till: unknown command "${command}". Run \`till help\`.\n`)
+    }
+  })
+
+  it('reads each form of an option', () => {
+    const spec = { flags: ['all'], values: ['env'], aliases: { e: 'env', a: 'all' } }
+    const parsed = (...argv: string[]) => {
+      const { flags, values, positionals, rest } = parseArgs(argv, spec)
+      return [[...flags], Object.fromEntries(values), positionals, rest]
+    }
+    expect(parsed('x', '-e', 'p', '--all', '-', 'y')).toEqual([
+      ['all'],
+      { env: 'p' },
+      ['x', '-', 'y'],
+      undefined,
+    ])
+    expect(parsed('--env=a=b', '-a', '--', '--all', 'z')).toEqual([
+      ['all'],
+      { env: 'a=b' },
+      [],
+      ['--all', 'z'],
+    ])
+    expect(parsed('--env=')).toEqual([[], { env: '' }, [], undefined])
+    expect(parsed('-e', '--all')).toEqual([[], { env: '--all' }, [], undefined])
+    expect(() => parsed('--env')).toThrow('--env needs a value')
+    expect(() => parsed('-x=1')).toThrow('unknown option -x=1')
   })
 })

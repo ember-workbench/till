@@ -4,6 +4,10 @@
 import type { Kind } from '@till-ts/core'
 import type { TargetModel } from '@till-ts/core/manifest'
 
+import { TargetError, call, readJson } from './http.js'
+
+export { TargetError }
+
 export interface SyncRecord {
   v: 1
   env: string
@@ -23,6 +27,10 @@ export interface DesiredValue {
   version: string
 }
 
+/**
+ * How sync reads and writes a target. `apply` writes the values, then removes, and writes the
+ * record last. If a step fails, the old record stays, and the next sync does the work again.
+ */
 export interface TargetAdapter {
   /** Whether the target gives the TILL_SYNC record back. If not, sync uses a marker name. */
   readonly readsRecord: boolean
@@ -37,10 +45,6 @@ export interface TargetAdapter {
 
 export const RECORD = 'TILL_SYNC'
 
-export class TargetError extends Error {
-  override name = 'TargetError'
-}
-
 interface AdapterOptions {
   target: TargetModel
   /** The value of the target's `environments` map for this manifest environment. */
@@ -49,17 +53,6 @@ interface AdapterOptions {
   fetch: typeof fetch
   /** Seals a secret for GitHub (libsodium sealed box). */
   seal?: (value: string, publicKey: string) => Promise<string>
-}
-
-async function call(
-  http: typeof fetch,
-  url: string,
-  init: RequestInit & { what: string },
-): Promise<unknown> {
-  const response = await http(url, init)
-  if (!response.ok) throw new TargetError(`${init.what}: the API answered ${response.status}`)
-  const text = await response.text()
-  return text ? JSON.parse(text) : undefined
 }
 
 const parseRecord = (text: string | undefined): SyncRecord | null => {
@@ -87,6 +80,18 @@ function vercel({ target, where, token, fetch: http }: AdapterOptions): TargetAd
         what: 'Vercel: list env vars',
       })) as { envs: Env[] }
     ).envs.filter(e => e.target?.includes(where))
+  /** Writes the variables. The API can answer 201 and refuse some of them. */
+  const write = async (vars: { key: string; value: string; type: string }[]) => {
+    const what = 'Vercel: write env vars'
+    const result = (await call(http, `${base}/v10/projects/${project}/env?${team}upsert=true`, {
+      method: 'POST',
+      headers,
+      body: json(vars.map(v => ({ ...v, target: [where] }))),
+      what,
+    })) as { failed?: unknown[] } | undefined
+    const refused = result?.failed?.length ?? 0
+    if (refused > 0) throw new TargetError(`${what}: the API refused ${refused} of ${vars.length}`)
+  }
   return {
     readsRecord: true,
     async read() {
@@ -97,21 +102,14 @@ function vercel({ target, where, token, fetch: http }: AdapterOptions): TargetAd
       }
     },
     async apply(set, remove, record) {
-      const body = [
-        ...set.map(d => ({
-          key: d.key,
-          value: d.value,
-          type: d.kind === 'secret' && where !== 'development' ? 'sensitive' : 'encrypted',
-          target: [where],
-        })),
-        { key: RECORD, value: json(record), type: 'plain', target: [where] },
-      ]
-      await call(http, `${base}/v10/projects/${project}/env?${team}upsert=true`, {
-        method: 'POST',
-        headers,
-        body: json(body),
-        what: 'Vercel: write env vars',
-      })
+      if (set.length > 0)
+        await write(
+          set.map(d => ({
+            key: d.key,
+            value: d.value,
+            type: d.kind === 'secret' && where !== 'development' ? 'sensitive' : 'encrypted',
+          })),
+        )
       if (remove.length > 0)
         for (const env of await list())
           if (remove.includes(env.key))
@@ -120,6 +118,7 @@ function vercel({ target, where, token, fetch: http }: AdapterOptions): TargetAd
               `${base}/v9/projects/${project}/env/${env.id}?${team.replace(/&$/, '')}`,
               { method: 'DELETE', headers, what: `Vercel: remove ${env.key}` },
             )
+      await write([{ key: RECORD, value: json(record), type: 'plain' }])
     },
   }
 }
@@ -133,6 +132,23 @@ function netlify({ target, where, token, fetch: http }: AdapterOptions): TargetA
     (await call(http, `${base}?${site}`, { headers, what: 'Netlify: list env vars' })) as Env[]
   const valueFor = (env: Env) =>
     env.values.find(v => v.context === where) ?? env.values.find(v => v.context === 'all')
+  const write = async (vars: [string, string][], existing: Map<string, Env>) => {
+    const fresh = vars.filter(([key]) => !existing.has(key))
+    if (fresh.length > 0)
+      await call(http, `${base}?${site}`, {
+        method: 'POST',
+        headers,
+        body: json(fresh.map(([key, value]) => ({ key, values: [{ value, context: where }] }))),
+        what: 'Netlify: create env vars',
+      })
+    for (const [key, value] of vars.filter(([key]) => existing.has(key)))
+      await call(http, `${base}/${encodeURIComponent(key)}?${site}`, {
+        method: 'PATCH',
+        headers,
+        body: json({ context: where, value }),
+        what: `Netlify: write ${key}`,
+      })
+  }
   return {
     readsRecord: true,
     async read() {
@@ -146,24 +162,13 @@ function netlify({ target, where, token, fetch: http }: AdapterOptions): TargetA
     },
     async apply(set, remove, record) {
       const existing = new Map((await list()).map(e => [e.key, e]))
-      const writes = [...set.map(d => [d.key, d.value] as const), [RECORD, json(record)] as const]
-      const fresh = writes.filter(([key]) => !existing.has(key))
-      if (fresh.length > 0)
-        await call(http, `${base}?${site}`, {
-          method: 'POST',
-          headers,
-          body: json(fresh.map(([key, value]) => ({ key, values: [{ value, context: where }] }))),
-          what: 'Netlify: create env vars',
-        })
-      for (const [key, value] of writes.filter(([key]) => existing.has(key)))
-        await call(http, `${base}/${encodeURIComponent(key)}?${site}`, {
-          method: 'PATCH',
-          headers,
-          body: json({ context: where, value }),
-          what: `Netlify: write ${key}`,
-        })
+      await write(
+        set.map(d => [d.key, d.value]),
+        existing,
+      )
       for (const key of remove) {
-        const id = existing.get(key) && valueFor(existing.get(key)!)?.id
+        // The value of all contexts is not from sync, which writes one context.
+        const id = existing.get(key)?.values.find(v => v.context === where)?.id
         if (id)
           await call(http, `${base}/${encodeURIComponent(key)}/value/${id}?${site}`, {
             method: 'DELETE',
@@ -171,6 +176,7 @@ function netlify({ target, where, token, fetch: http }: AdapterOptions): TargetA
             what: `Netlify: remove ${key}`,
           })
       }
+      await write([[RECORD, json(record)]], existing)
     },
   }
 }
@@ -212,6 +218,13 @@ function render({ where, token, fetch: http }: AdapterOptions): TargetAdapter {
     Accept: 'application/json',
     'Content-Type': 'application/json',
   }
+  const write = (key: string, value: string) =>
+    call(http, `${base}/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      headers,
+      body: json({ value }),
+      what: `Render: write ${key}`,
+    })
   return {
     readsRecord: true,
     async read() {
@@ -233,22 +246,14 @@ function render({ where, token, fetch: http }: AdapterOptions): TargetAdapter {
       return { names: new Set(vars.keys()), record: parseRecord(vars.get(RECORD)) }
     },
     async apply(set, remove, record) {
-      for (const [key, value] of [
-        ...set.map(d => [d.key, d.value] as const),
-        [RECORD, json(record)] as const,
-      ])
-        await call(http, `${base}/${encodeURIComponent(key)}`, {
-          method: 'PUT',
-          headers,
-          body: json({ value }),
-          what: `Render: write ${key}`,
-        })
+      for (const d of set) await write(d.key, d.value)
       for (const key of remove)
         await call(http, `${base}/${encodeURIComponent(key)}`, {
           method: 'DELETE',
           headers,
           what: `Render: remove ${key}`,
         })
+      await write(RECORD, json(record))
     },
   }
 }
@@ -327,9 +332,10 @@ function github({ target, where, token, fetch: http, seal }: AdapterOptions): Ta
         for (const s of result.secrets) names.add(s.name)
         if (result.secrets.length < 100) break
       }
+      const what = 'GitHub: read the TILL_SYNC variable'
       const response = await http(`${variablesBase}/${RECORD}`, { headers })
       const record = response.ok
-        ? parseRecord(((await response.json()) as { value?: string }).value)
+        ? parseRecord(((await readJson(response, what)) as { value?: string }).value)
         : null
       if (record) names.add(RECORD)
       return { names, record }

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
 
-import type { Scheme } from '@till-ts/core'
+import type { Provider, ProviderContext, Scheme } from '@till-ts/core'
 import { STORE_NAMES, shortReference } from '@till-ts/core'
 import { GENERATORS, resolveEnvironment, sourceOf } from '@till-ts/core/manifest'
 import type { KeyResult, Language, LiveModel, ManifestModel } from '@till-ts/core/manifest'
@@ -260,6 +260,23 @@ function schemesOf(loaded: Loaded, environment: string): Set<Scheme> {
   return schemes
 }
 
+/**
+ * The id of the check of a store, or `undefined` with no check. AWS Secrets Manager and SSM share
+ * one check of the credentials.
+ */
+const doctorId = (provider: Provider, scheme: Scheme) =>
+  provider.doctor && provider.doctor.toString() + scheme.slice(0, 3)
+
+/** Reports the checks of one store. It gives true when a check fails. */
+async function checkProvider(provider: Provider, context: ProviderContext, report: Report) {
+  let failed = false
+  for (const check of await provider.doctor!(context)) {
+    report(check.ok, check.label, check.hint)
+    if (!check.ok) failed = true
+  }
+  return failed
+}
+
 /** Runs the check of each store. It gives true when a check fails. */
 async function checkProviders(
   deps: Deps,
@@ -267,7 +284,7 @@ async function checkProviders(
   report: Report,
 ) {
   let failed = false
-  const doctors = new Set<unknown>()
+  const doctors = new Set<string>()
   for (const scheme of schemesOf(setup.loaded, setup.chosen.environment.name)) {
     const provider = deps.providers[scheme]
     if (!provider) {
@@ -275,14 +292,10 @@ async function checkProviders(
       failed = true
       continue
     }
-    // AWS Secrets Manager and SSM share one check of the credentials.
-    const id = provider.doctor ? provider.doctor.toString() + scheme.slice(0, 3) : undefined
-    if (!provider.doctor || doctors.has(id)) continue
+    const id = doctorId(provider, scheme)
+    if (id === undefined || doctors.has(id)) continue
     doctors.add(id)
-    for (const check of await provider.doctor(setup.chosen.context)) {
-      report(check.ok, check.label, check.hint)
-      if (!check.ok) failed = true
-    }
+    if (await checkProvider(provider, setup.chosen.context, report)) failed = true
   }
   return failed
 }

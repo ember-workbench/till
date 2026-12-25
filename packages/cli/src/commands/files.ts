@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve as resolvePath } from 'node:path'
 
 import type { ScanFind, ScanSecret } from '@till-ts/core'
 import { MIN_SCAN_LENGTH, scanText } from '@till-ts/core'
-import type { Language } from '@till-ts/core/manifest'
+import type { KeyResult, Language } from '@till-ts/core/manifest'
 import { GENERATORS, parseManifest, resolveEnvironment } from '@till-ts/core/manifest'
 
 import type { Deps, Loaded, Parsed } from '../context.js'
@@ -91,14 +91,23 @@ export function scanDirectory(dir: string, secrets: ScanSecret[], base = dir): S
   return finds
 }
 
+/** The secret values for the scan, and the keys whose store gave an error. */
+interface SecretValues {
+  secrets: ScanSecret[]
+  unread: KeyResult[]
+}
+
 /** The secret values that the scan looks for: from the env under `till run`, else from the stores. */
-async function secretsToScan(deps: Deps, loaded: Loaded, args: Parsed): Promise<ScanSecret[]> {
+async function secretsToScan(deps: Deps, loaded: Loaded, args: Parsed): Promise<SecretValues> {
   const secretKeys = loaded.manifest.keys.filter(k => k.kind === 'secret')
   // Under `till run` the values are in the env already: no store is read again.
   if (args.flags.has('from-env') || deps.env.TILL_RUN === '1')
-    return secretKeys
-      .filter(k => deps.env[k.name] !== undefined)
-      .map(k => ({ key: k.name, value: deps.env[k.name]! }))
+    return {
+      secrets: secretKeys
+        .filter(k => deps.env[k.name] !== undefined)
+        .map(k => ({ key: k.name, value: deps.env[k.name]! })),
+      unread: [],
+    }
   const chosen = chooseEnv(deps, loaded, args.values.get('env'))
   const result = await resolveEnvironment(
     loaded.manifest,
@@ -107,7 +116,28 @@ async function secretsToScan(deps: Deps, loaded: Loaded, args: Parsed): Promise<
     chosen.context,
     { keys: secretKeys.map(k => k.name) },
   )
-  return result.keys.filter(r => r.raw !== undefined).map(r => ({ key: r.key.name, value: r.raw! }))
+  return {
+    secrets: result.keys
+      .filter(r => r.raw !== undefined)
+      .map(r => ({ key: r.key.name, value: r.raw! })),
+    unread: result.keys.filter(r => r.status === 'error'),
+  }
+}
+
+/** Says which values the scan does not look for: the short ones, and those with a store error. */
+function printGaps(deps: Deps, short: number, unread: KeyResult[]): void {
+  const it = (n: number) => (n === 1 ? 'it' : 'them')
+  if (short > 0)
+    deps.stderr.write(
+      `[till] ${plural(short, 'secret value')} ${short === 1 ? 'is' : 'are'} shorter than ${MIN_SCAN_LENGTH} characters. The scan does not look for ${it(short)}.\n`,
+    )
+  if (unread.length === 0) return
+  const s = style(deps.stderr, deps.env)
+  deps.stderr.write(
+    `[till] ${plural(unread.length, 'secret value')} cannot be read, so the scan did not look for ${it(unread.length)}:\n`,
+  )
+  for (const r of unread)
+    deps.stderr.write(`  ${s.bad} ${r.key.name}  ${r.error?.message ?? 'no value'}\n`)
 }
 
 function printFinds(deps: Deps, dir: string, finds: ScanFind[]): void {
@@ -134,20 +164,32 @@ export async function scan(argv: string[], deps: Deps): Promise<number> {
   if (!existsSync(root) || !statSync(root).isDirectory())
     throw new UsageError(`${dir} is not a directory`, 1)
   const loaded = loadManifest(deps, args.values.get('manifest'))
-  const secrets = await secretsToScan(deps, loaded, args)
+  const { secrets, unread } = await secretsToScan(deps, loaded, args)
   const checked = secrets.filter(s => s.value.length >= MIN_SCAN_LENGTH)
+  printGaps(deps, secrets.length - checked.length, unread)
   const finds = scanDirectory(root, checked)
   if (finds.length === 0) {
     deps.stdout.write(`[till] scan of ${dir}: ${plural(checked.length, 'secret value')}, 0 found\n`)
-    return 0
+    return unread.length > 0 ? 1 : 0
   }
   printFinds(deps, dir, finds)
   return 1
 }
 
 const SECRET_WORDS =
-  /(SECRET|PASSWORD|PASSWD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|_KEY$|^DATABASE_URL$|_DSN$|AUTH)/
+  /(SECRET|PASSW|(?<!COM|BY)PASS(?!ENGER|IVE)|PWD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|_KEY$|^DATABASE_URL$|_DSN$|AUTH)/
 const PUBLIC_WORDS = /(PUBLIC|PUBLISHABLE|^VITE_|^NEXT_PUBLIC_|^EMBER_)/
+
+// The start of a value that is secret: a password in a URL, a JWT, and the prefixes of the keys of
+// common services. The case counts: `Asia/Tokyo` and the locale `sk_SK.UTF-8` are not secret.
+const SECRET_START =
+  /^["']?([A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s:]*:.+@|eyJ|(sk|rk|whsec)[_-](?![Ss][Kk][.,:;@])\S{8}|gh[a-z]_|github_pat_|glpat-|xox[a-z]-|AKIA|ASIA[A-Z0-9]{12}|AIza)/
+// A key or a certificate, and each value of more than one line: it can hold a file with a secret.
+const SECRET_PART = /-----BEGIN |\n/
+// `http://localhost:5173/@vite/client`: a port and a path, not a password.
+const PORT_PATH = /^(https?|wss?):\/\/[^/\s@:]+:\d{1,5}\/([^\s@]*\/)?@[^@]*$/
+// A JWT or a Google key. With a public name it is for the browser, as in Supabase and Firebase.
+const BROWSER_VALUE = /^(eyJ|AIza)\S*$/
 
 export interface Guess {
   name: string
@@ -155,9 +197,22 @@ export interface Guess {
   type: 'string' | 'int' | 'bool' | 'url'
 }
 
+const looksSecret = (value: string) =>
+  SECRET_PART.test(value) || (SECRET_START.test(value) && !PORT_PATH.test(value))
+
+const isForBrowser = (name: string, value: string) =>
+  PUBLIC_WORDS.test(name) && BROWSER_VALUE.test(value)
+
+function guessKind(name: string, value: string): Guess['kind'] {
+  // A value that looks like a secret wins: `till init` writes the other values to till.yml.
+  if (looksSecret(value) && !isForBrowser(name, value)) return 'secret'
+  if (PUBLIC_WORDS.test(name)) return 'public'
+  return SECRET_WORDS.test(name) ? 'secret' : 'server'
+}
+
 /** A first guess of the kind and the type of an env var, from its name and its value. */
 export function guess(name: string, value: string): Guess {
-  const kind = PUBLIC_WORDS.test(name) ? 'public' : SECRET_WORDS.test(name) ? 'secret' : 'server'
+  const kind = guessKind(name, value)
   const type = /^-?[0-9]+$/.test(value)
     ? 'int'
     : /^(true|false)$/i.test(value)
@@ -168,16 +223,39 @@ export function guess(name: string, value: string): Guess {
   return { name, kind, type }
 }
 
+const DOTENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)?\s*$/
+// The start of a line with a key in capitals. A line of a PEM key can also end with `=`, and the last
+// line of a base64 text with `=="`.
+const DOTENV_KEY = /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=(?!=?$|=["']$)/
+const QUOTED = /^(["'])([\s\S]*?)\1\s*(?:#.*)?$/
+// In a value of more than one line, the first mark is the end, as in the dotenv packages.
+const QUOTED_LINES = /^(["'])((?:(?!\1)[\s\S])*)\1\s*(?:#.*)?$/
+
+/** The value of a quoted text and the count of the next lines that it uses, or `undefined`. */
+function readQuoted(first: string, next: string[]): { value: string; used: number } | undefined {
+  if (!/^["']/.test(first)) return undefined
+  let text = first
+  for (let used = 0; used <= next.length; used++) {
+    const match = (used === 0 ? QUOTED : QUOTED_LINES).exec(text)
+    if (match) return { value: match[2]!, used }
+    // A new key starts here: the quotation mark did not start a value of more than one line.
+    if (used < next.length && DOTENV_KEY.test(next[used]!)) return undefined
+    text += `\n${next[used]}`
+  }
+  return undefined
+}
+
 /** The names and the values of a .env file. */
 export function parseDotenv(text: string): [string, string][] {
   const out: [string, string][] = []
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)?\s*$/.exec(line)
+  const lines = text.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const match = DOTENV_LINE.exec(lines[i]!)
     if (!match) continue
-    let value = match[2] ?? ''
-    if (/^".*"$/.test(value) || /^'.*'$/.test(value)) value = value.slice(1, -1)
-    else value = value.replace(/\s+#.*$/, '')
-    out.push([match[1]!, value])
+    const first = match[2] ?? ''
+    const quoted = readQuoted(first, lines.slice(i + 1))
+    out.push([match[1]!, quoted ? quoted.value : first.replace(/\s+#.*$/, '')])
+    i += quoted?.used ?? 0
   }
   return out
 }

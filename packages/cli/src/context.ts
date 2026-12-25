@@ -203,6 +203,16 @@ function tokenManifest(environment: EnvironmentModel, reference: ParsedValue): M
   return single as ManifestModel
 }
 
+/**
+ * The token, if an HTTP header can hold it. The error of `fetch` for a bad header shows the header,
+ * so this check comes first.
+ */
+function headerToken(token: string, what: string): string {
+  if (/[^\t\x20-\x7e\x80-\xff]/.test(token.replace(/[\t\r\n ]+$/, '')))
+    throw new UsageError(`${what}: the token has a character that an HTTP header cannot hold`, 1)
+  return token
+}
+
 /** The text of a token in a target or in `live`: a reference, or `env:NAME`. */
 export async function readToken(
   deps: Deps,
@@ -214,7 +224,7 @@ export async function readToken(
     const name = token.slice(4)
     const value = deps.env[name]
     if (!value) throw new UsageError(`${what}: the env var ${name} is not set`, 1)
-    return value
+    return headerToken(value, what)
   }
   const { parseValue } = await import('@till-ts/core')
   const parsed = parseValue(token)
@@ -232,7 +242,7 @@ export async function readToken(
       `${what}: the token cannot be read: ${key.error?.message ?? key.status}`,
       1,
     )
-  return key.raw!
+  return headerToken(key.raw!, what)
 }
 
 /** A small reader of the options of one command. */
@@ -244,37 +254,42 @@ export interface Parsed {
   rest: string[] | undefined
 }
 
-export function parseArgs(
-  argv: string[],
-  spec: { flags: string[]; values: string[]; aliases?: Record<string, string> },
-): Parsed {
+interface ArgSpec {
+  flags: string[]
+  values: string[]
+  aliases?: Record<string, string>
+}
+
+/** Reads the option at `at`. It gives the count of the words that it used after that word. */
+function readOption(argv: string[], at: number, spec: ArgSpec, out: Parsed): number {
+  const arg = argv[at]!
+  const [rawName, inline] = arg.replace(/^--?/, '').split(/=(.*)/s, 2) as [
+    string,
+    string | undefined,
+  ]
+  const name = spec.aliases?.[rawName] ?? rawName
+  if (spec.flags.includes(name)) {
+    if (inline !== undefined) throw new UsageError(`--${name} takes no value`)
+    out.flags.add(name)
+    return 0
+  }
+  if (!spec.values.includes(name)) throw new UsageError(`unknown option ${arg}`)
+  const value = inline ?? argv[at + 1]
+  if (value === undefined) throw new UsageError(`--${name} needs a value`)
+  out.values.set(name, value)
+  return inline === undefined ? 1 : 0
+}
+
+export function parseArgs(argv: string[], spec: ArgSpec): Parsed {
   const out: Parsed = { flags: new Set(), values: new Map(), positionals: [], rest: undefined }
-  const alias = (name: string) => spec.aliases?.[name] ?? name
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (arg === '--') {
       out.rest = argv.slice(i + 1)
       break
     }
-    if (arg.startsWith('-') && arg !== '-') {
-      const [rawName, inline] = arg.replace(/^--?/, '').split(/=(.*)/s, 2) as [
-        string,
-        string | undefined,
-      ]
-      const name = alias(rawName)
-      if (spec.flags.includes(name)) {
-        out.flags.add(name)
-        continue
-      }
-      if (spec.values.includes(name)) {
-        const value = inline ?? argv[++i]
-        if (value === undefined) throw new UsageError(`--${name} needs a value`)
-        out.values.set(name, value)
-        continue
-      }
-      throw new UsageError(`unknown option ${arg}`)
-    }
-    out.positionals.push(arg)
+    if (arg.startsWith('-') && arg !== '-') i += readOption(argv, i, spec, out)
+    else out.positionals.push(arg)
   }
   return out
 }

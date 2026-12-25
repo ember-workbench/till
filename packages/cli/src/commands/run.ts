@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { ResolveResult } from '@till-ts/core/manifest'
 import { resolveEnvironment } from '@till-ts/core/manifest'
 
-import type { Chosen, Deps, Parsed } from '../context.js'
+import type { Chosen, Deps, Parsed, Writer } from '../context.js'
 import {
   UsageError,
   chooseEnv,
@@ -20,24 +20,37 @@ import {
 } from '../context.js'
 import { header, keyLines, sourceGroups, summary } from './report.js'
 
+/**
+ * Moves the cut of a text back to the start of a secret that is not complete before the cut. The
+ * rest of that secret is after the cut, or comes with the next chunk.
+ */
+function cutBefore(text: string, cut: number, values: string[]): number {
+  for (const value of values) {
+    let at = text.indexOf(value[0]!, Math.max(0, cut - value.length + 1))
+    while (at >= 0 && at < cut) {
+      // The new cut can be in the middle of a different secret, so check each one again.
+      if (value.startsWith(text.slice(at, at + value.length))) return cutBefore(text, at, values)
+      at = text.indexOf(value[0]!, at + 1)
+    }
+  }
+  return cut
+}
+
 /** Masks the secret values in a stream of text, line by line. */
 export function redactor(secrets: { key: string; value: string }[]) {
   const targets = secrets
     .filter(s => s.value.length >= 4)
     .sort((a, b) => b.value.length - a.value.length)
+  const values = targets.map(s => s.value)
   let carry = ''
   const mask = (text: string) =>
     targets.reduce((t, s) => t.split(s.value).join(`[till:${s.key}]`), text)
   return {
     push(chunk: string): string {
       const text = carry + chunk
-      const cut = text.lastIndexOf('\n')
-      if (cut < 0) {
-        carry = text
-        return ''
-      }
-      carry = text.slice(cut + 1)
-      return mask(text.slice(0, cut + 1))
+      const cut = cutBefore(text, text.lastIndexOf('\n') + 1, values)
+      carry = text.slice(cut)
+      return mask(text.slice(0, cut))
     },
     end(): string {
       const rest = mask(carry)
@@ -82,33 +95,58 @@ const secretsOf = (r: ResolveResult) =>
     .filter(k => k.key.kind === 'secret' && k.raw !== undefined)
     .map(k => ({ key: k.key.name, value: k.raw! }))
 
-function start(ctx: RunContext, r: ResolveResult): ChildProcess {
+/** A command, and whether the shell reads it. */
+interface Launch {
+  command: string
+  args: string[]
+  shell: boolean
+}
+
+/** Starts a command with the values in its env. Its output has no secret with `--redact`. */
+function launch(ctx: RunContext, r: ResolveResult, { command, args, shell }: Launch): ChildProcess {
   const { deps } = ctx
-  const child = deps.spawn(ctx.command[0]!, ctx.command.slice(1), {
+  const child = deps.spawn(command, args, {
     env: childEnv(ctx, r),
     stdio: ctx.redact ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-    shell: process.platform === 'win32',
+    shell,
+  })
+  child.on('error', (error: NodeJS.ErrnoException) => {
+    if (cannotStart(child)) deps.stderr.write(`till run: ${command} cannot start (${error.code})\n`)
   })
   if (ctx.redact) {
-    for (const [from, to] of [
-      [child.stdout, deps.stdout],
-      [child.stderr, deps.stderr],
-    ] as const) {
-      const mask = redactor(secretsOf(r))
-      from?.setEncoding('utf8')
-      from?.on('data', (chunk: string) => to.write(mask.push(chunk)))
-      from?.on('end', () => to.write(mask.end()))
-    }
+    maskStream(child.stdout, deps.stdout, r)
+    maskStream(child.stderr, deps.stderr, r)
   }
   return child
 }
 
+function maskStream(from: ChildProcess['stdout'], to: Writer, r: ResolveResult): void {
+  const mask = redactor(secretsOf(r))
+  from?.setEncoding('utf8')
+  from?.on('data', (chunk: string) => to.write(mask.push(chunk)))
+  from?.on('end', () => to.write(mask.end()))
+}
+
+const start = (ctx: RunContext, r: ResolveResult): ChildProcess =>
+  launch(ctx, r, {
+    command: ctx.command[0]!,
+    args: ctx.command.slice(1),
+    shell: process.platform === 'win32',
+  })
+
+/** An `error` event of a child with no process id: the command did not start, and has no `exit`. */
+const cannotStart = (c: ChildProcess) => c.pid === undefined
+
+/** The exit code of a child, or the code that a shell gives when a command cannot start. */
 const exited = (c: ChildProcess) =>
-  new Promise<number>(resolve =>
+  new Promise<number>(resolve => {
     c.on('exit', (code, signal) =>
       resolve(code ?? (signal ? 128 + (signalNumber(signal) ?? 1) : 1)),
-    ),
-  )
+    )
+    c.on('error', (error: NodeJS.ErrnoException) => {
+      if (cannotStart(c)) resolve(error.code === 'ENOENT' ? 127 : 126)
+    })
+  })
 
 /** The run ends with the exit code of the child, unless the child is old or is restarting. */
 async function follow(state: RunState, c: ChildProcess): Promise<void> {
@@ -116,6 +154,11 @@ async function follow(state: RunState, c: ChildProcess): Promise<void> {
   if (state.restarting || c !== state.child) return
   state.stop = true
   state.finish(code)
+}
+
+function resolveAll(ctx: RunContext): Promise<ResolveResult> {
+  const { manifest, environment, context } = ctx.chosen
+  return resolveEnvironment(manifest, environment, ctx.deps.providers, context)
 }
 
 async function describe(ctx: RunContext) {
@@ -161,34 +204,31 @@ async function restart(ctx: RunContext, state: RunState, changed: string[]): Pro
   void follow(state, state.child)
 }
 
-/** Runs the `--on-change` command, or restarts the child, with the values that changed. */
-async function reload(ctx: RunContext, state: RunState, changed: string[]): Promise<void> {
-  const { deps, chosen, say } = ctx
-  const fresh = await resolveEnvironment(
-    chosen.manifest,
-    chosen.environment,
-    deps.providers,
-    chosen.context,
-  )
+/**
+ * Runs the `--on-change` command, or restarts the child, with the values that changed. It gives
+ * false when a store did not give a value: the next interval tries again.
+ */
+async function reload(ctx: RunContext, state: RunState, changed: string[]): Promise<boolean> {
+  const { say } = ctx
+  const fresh = await resolveAll(ctx)
   if (!fresh.ok) {
     say(
       `Till: ${changed.join(', ')} changed, but ${summary(fresh)} The command keeps the old values.`,
     )
-    return
+    return !fresh.keys.some(k => k.status === 'error')
   }
   state.result = fresh
-  if (!ctx.onChange) return restart(ctx, state, changed)
+  if (!ctx.onChange) {
+    await restart(ctx, state, changed)
+    return true
+  }
   say(`Till: ${changed.join(', ')} changed. Run ${ctx.onChange}.`)
-  const hook = deps.spawn(ctx.onChange, [], {
-    env: childEnv(ctx, fresh),
-    stdio: 'inherit',
-    shell: true,
-  })
-  await exited(hook)
+  await exited(launch(ctx, fresh, { command: ctx.onChange, args: [], shell: true }))
+  return true
 }
 
 async function watchVersions(ctx: RunContext, state: RunState): Promise<void> {
-  let versions = versionsOf(await describe(ctx))
+  let versions = (await readVersions(ctx)) ?? versionsOf(state.result)
   while (!state.stop) {
     await ctx.deps.sleep(ctx.interval)
     if (state.stop) return
@@ -196,8 +236,8 @@ async function watchVersions(ctx: RunContext, state: RunState): Promise<void> {
     if (!next) continue
     const changed = changedKeys(versions, next)
     if (changed.length === 0) continue
-    versions = next
-    await reload(ctx, state, changed)
+    // A key that the store did not describe keeps its old version.
+    if (await reload(ctx, state, changed)) versions = new Map([...versions, ...next])
   }
 }
 
@@ -256,15 +296,15 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
   const ctx = makeContext(args, deps, chosen, command)
 
   const started = deps.now()
-  const result = await resolveEnvironment(
-    chosen.manifest,
-    chosen.environment,
-    deps.providers,
-    chosen.context,
-  )
+  const result = await resolveAll(ctx)
   if (!result.ok) return failedStart(ctx, result)
   announce(ctx, result, deps.now() - started)
 
+  return supervise(ctx, result, args.flags.has('watch'))
+}
+
+/** Starts the command, gives it the signals, and waits for its end. */
+async function supervise(ctx: RunContext, result: ResolveResult, watch: boolean): Promise<number> {
   const state: RunState = {
     child: start(ctx, result),
     result,
@@ -274,7 +314,7 @@ export async function run(argv: string[], deps: Deps): Promise<number> {
   }
   const handlers = SIGNALS.map(signal => [signal, () => state.child.kill(signal)] as const)
   for (const [signal, handler] of handlers) process.on(signal, handler)
-  if (args.flags.has('watch')) void watchVersions(ctx, state)
+  if (watch) void watchVersions(ctx, state)
 
   const finished = new Promise<number>(resolve => (state.finish = resolve))
   void follow(state, state.child)

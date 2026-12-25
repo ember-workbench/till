@@ -13,8 +13,27 @@ interface Options {
   verbose: boolean
 }
 
+/** One environment, its result and the time of the check. */
+interface Checked {
+  chosen: Chosen
+  result: ResolveResult
+  elapsed: number
+}
+
+async function checkEnvironment(deps: Deps, chosen: Chosen, describeOnly: boolean) {
+  const started = deps.now()
+  const result = await resolveEnvironment(
+    chosen.manifest,
+    chosen.environment,
+    deps.providers,
+    chosen.context,
+    { describeOnly },
+  )
+  return { chosen, result, elapsed: deps.now() - started }
+}
+
 /** The JSON of one environment. It has no value. */
-function jsonReport(chosen: Chosen, result: ResolveResult) {
+function jsonReport({ chosen, result }: Checked) {
   return {
     environment: chosen.environment.name,
     ok: result.ok,
@@ -30,12 +49,7 @@ function jsonReport(chosen: Chosen, result: ResolveResult) {
   }
 }
 
-function printText(
-  deps: Deps,
-  shown: { chosen: Chosen; result: ResolveResult; elapsed: number },
-  options: Options,
-): void {
-  const { chosen, result, elapsed } = shown
+function printText(deps: Deps, { chosen, result, elapsed }: Checked, options: Options): void {
   const s = style(deps.stdout, deps.env)
   const mode = options.refsOnly ? ' · references only' : ''
   deps.stdout.write(`${header(chosen)}${mode}\n`)
@@ -66,22 +80,15 @@ export async function check(argv: string[], deps: Deps): Promise<number> {
     ? loaded.manifest.environments.map(e => chooseEnv(deps, loaded, e.name))
     : [chooseEnv(deps, loaded, args.values.get('env'))]
 
-  let failed = false
-  const json: unknown[] = []
+  const results: Checked[] = []
   for (const chosen of envs) {
-    const started = deps.now()
-    const result: ResolveResult = await resolveEnvironment(
-      loaded.manifest,
-      chosen.environment,
-      deps.providers,
-      chosen.context,
-      { describeOnly: options.refsOnly },
-    )
-    if (!result.ok) failed = true
-    if (options.json) json.push(jsonReport(chosen, result))
-    else printText(deps, { chosen, result, elapsed: deps.now() - started }, options)
+    const checked = await checkEnvironment(deps, chosen, options.refsOnly)
+    results.push(checked)
+    if (!options.json) printText(deps, checked, options)
   }
-  if (options.json)
+  if (options.json) {
+    const json = results.map(jsonReport)
     deps.stdout.write(`${JSON.stringify(args.flags.has('all') ? json : json[0], null, 2)}\n`)
-  return failed ? 1 : 0
+  }
+  return results.every(r => r.result.ok) ? 0 : 1
 }
