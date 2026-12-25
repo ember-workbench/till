@@ -165,22 +165,11 @@ export function toTypeSpec<T>(type: TypeLike<T>): TypeSpec<T> {
   return isEnumClass(type) ? enumOf(type as EnumClass<T>) : (type as TypeSpec<T>)
 }
 
+const PLAIN_TYPES = new Map<TypeName, TypeSpec<unknown>>(
+  [string, int, number, bool, url, json].map(type => [type.name, type as TypeSpec<unknown>]),
+)
+
 /** The type spec for a type name of the manifest. */
 export function typeFor(name: TypeName, values?: readonly string[]): TypeSpec<unknown> {
-  switch (name) {
-    case 'string':
-      return string
-    case 'int':
-      return int
-    case 'number':
-      return number
-    case 'bool':
-      return bool
-    case 'url':
-      return url
-    case 'json':
-      return json
-    case 'enum':
-      return oneOf(values ?? [])
-  }
+  return name === 'enum' ? oneOf(values ?? []) : PLAIN_TYPES.get(name)!
 }

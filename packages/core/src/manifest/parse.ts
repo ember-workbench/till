@@ -1,7 +1,7 @@
 // Parses and checks `till.yml` (SPEC sections 2 to 5, 7, 11 to 13). Only the TypeScript core
 // reads the manifest. This file needs the `yaml` package; the main entry does not, so edge code
 // can import the manifest entry.
-import { parseDocument } from 'yaml'
+import { LineCounter, parseDocument } from 'yaml'
 
 import { parseValue } from '../references.js'
 import type { Kind, TypeName } from '../types.js'
@@ -38,7 +38,7 @@ function readEnvironmentField(
     if (value !== 'true' && value !== 'false')
       report.fail('E011', `${path}.local`, 'local must be true or false')
     env.local = value === 'true'
-  } else if (!(field in ENV_FIELDS)) {
+  } else if (!Object.hasOwn(ENV_FIELDS, field)) {
     report.fail('E011', `${path}.${field}`, `unknown environment field "${field}"`)
   } else if (isTextMap(value, ENV_FIELDS[field]!))
     (env as unknown as Record<string, unknown>)[field] = value
@@ -109,6 +109,9 @@ interface KeyType {
   values?: string[]
 }
 
+const isUniqueTexts = (v: Raw | undefined): v is string[] =>
+  isList(v) && v.length > 0 && v.every(isText) && new Set(v).size === v.length
+
 function readEnumValues(input: KeyInput, type: Raw, report: Report): KeyType {
   const { raw, path } = input
   if (raw.values === undefined) {
@@ -120,17 +123,9 @@ function readEnumValues(input: KeyInput, type: Raw, report: Report): KeyType {
     report.fail('E024', `${path}.values`, 'values is only for an enum key')
     return { type, ok: true }
   }
-  const list = raw.values
-  if (
-    !isList(list) ||
-    list.length === 0 ||
-    !list.every(isText) ||
-    new Set(list).size !== list.length
-  ) {
-    report.fail('E023', `${path}.values`, 'an enum needs a list of unique strings')
-    return { type, ok: false }
-  }
-  return { type, ok: true, values: list as string[] }
+  if (isUniqueTexts(raw.values)) return { type, ok: true, values: raw.values }
+  report.fail('E023', `${path}.values`, 'an enum needs a list of unique strings')
+  return { type, ok: false }
 }
 
 function readKeyType(input: KeyInput, report: Report): KeyType {
@@ -185,6 +180,17 @@ function readEnvironmentValue(
     return undefined
   }
   if (!sets.valid.has(field) || value === null) return undefined
+  return readValue(input, [field, value], sets)
+}
+
+/** The reference or the literal of a value in a valid environment. */
+function readValue(
+  input: KeyInput,
+  [field, value]: [string, Raw],
+  sets: EnvironmentSets,
+): ValueModel | undefined {
+  const { report } = sets
+  const path = `${input.path}.${field}`
   if (!isText(value)) {
     report.fail('E028', path, 'a value must be a reference or a literal')
     return undefined
@@ -217,13 +223,15 @@ function checkSecretLiteral(input: KeyInput, field: string, sets: EnvironmentSet
   )
 }
 
+const hasValue = (raw: RawMap, field: string): boolean =>
+  Object.hasOwn(raw, field) && raw[field] !== null
+
 function checkMissingValues(key: KeyModel, input: KeyInput, sets: EnvironmentSets) {
   // A key with a bad kind, or with a default (valid or not), has its own error already.
-  const hasDefault = input.raw.default !== undefined && input.raw.default !== null
+  const hasDefault = hasValue(input.raw, 'default')
   if (!KINDS.includes(input.kind as Kind) || hasDefault || key.optional) return
   for (const env of sets.environments) {
-    const value = input.raw[env.name]
-    if (value === undefined || value === null)
+    if (!hasValue(input.raw, env.name))
       sets.report.fail(
         'E029',
         `${input.path}.${env.name}`,
@@ -284,13 +292,46 @@ function readKeys(raw: Raw | undefined, sets: EnvironmentSets): KeyModel[] {
 
 // The whole manifest.
 
+/**
+ * A message of the YAML parser with no text of the file: that text can be a secret. The parser
+ * puts it after a colon, after the words of a bad escape, or in the name of a tag.
+ */
+const withoutSource = (message: string) =>
+  message
+    .replace(/(?<! ): [\s\S]*$/, '')
+    .replace(/^(Invalid escape sequence) [\s\S]*$/, '$1')
+    .replace(/^The [\s\S]* (tag has no suffix)$/, 'The $1')
+
+const notYaml = (messages: string[]): { failure: ParseResult } => ({
+  failure: {
+    ok: false,
+    errors: messages.map(message => ({ code: 'E000', path: '', message })),
+  },
+})
+
 function readRoot(text: string): { root: RawMap } | { failure: ParseResult } {
-  const doc = parseDocument(text, { schema: 'failsafe', uniqueKeys: true })
-  if (doc.errors.length > 0) {
-    const errors = doc.errors.map(e => ({ code: 'E000', path: '', message: e.message }))
-    return { failure: { ok: false, errors } }
+  const lineCounter = new LineCounter()
+  const doc = parseDocument(text, {
+    schema: 'failsafe',
+    uniqueKeys: true,
+    lineCounter,
+    // The pretty form of a message shows the line of the file.
+    prettyErrors: false,
+  })
+  if (doc.errors.length > 0)
+    return notYaml(
+      doc.errors.map(e => {
+        const { line, col } = lineCounter.linePos(e.pos[0])
+        return `${withoutSource(e.message)} at line ${line}, column ${col}`
+      }),
+    )
+  let root: Raw
+  try {
+    root = doc.toJS() as Raw
+  } catch (error) {
+    // An alias with no anchor, or too many aliases.
+    return notYaml([withoutSource((error as Error).message)])
   }
-  const root = doc.toJS() as Raw
   if (!isMap(root))
     return {
       failure: {

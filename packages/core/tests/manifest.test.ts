@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseManifest } from '../src/manifest/index.js'
+import { parseManifest, sourceOf } from '../src/manifest/index.js'
 
 const E = 'version: 1\nenvironments:\n  local:\n    local: true\n  production:\n'
 const K = (body: string) => `${E}keys:\n${body}`
@@ -124,7 +124,7 @@ const EXPECTED: unknown[] = [
         code: 'E000',
         path: '',
         message:
-          'Flow sequence in block collection must be sufficiently indented and end with a ] at line 1, column 6:\n\na: [1\n     ^\n',
+          'Flow sequence in block collection must be sufficiently indented and end with a ] at line 1, column 6',
       },
     ],
   },
@@ -646,5 +646,109 @@ describe('parseManifest, the whole result', () => {
   })
   it.each(CASES.map(([name, yaml], i) => [name, yaml, i] as const))('%s', (_, yaml, i) => {
     expect(JSON.parse(JSON.stringify(parseManifest(yaml)))).toEqual(EXPECTED[i])
+  })
+})
+
+describe('parseManifest, the values that are not there', () => {
+  const problems = (yaml: string) => parseManifest(yaml).errors.map(e => `${e.code} ${e.path}`)
+
+  it('reads a field with no value as not there', () => {
+    // An explicit YAML key (`? field`) with no value is null.
+    expect(problems(K('  A:\n    kind: public\n    local: x\n    ? production\n'))).toEqual([
+      'E029 keys.A.production',
+    ])
+    expect(problems(K('  A:\n    kind: public\n    local: x\n    ? default\n'))).toEqual([
+      'E029 keys.A.production',
+    ])
+  })
+
+  it('does not check a value of an environment that is not valid', () => {
+    const yaml =
+      'version: 1\nenvironments:\n  Bad: {}\nkeys:\n  A:\n    kind: secret\n    Bad: [x]\n'
+    expect(problems(yaml)).toEqual(['E010 environments.Bad'])
+  })
+
+  it('gives both errors for a bad type with values', () => {
+    const yaml = K('  A:\n    kind: public\n    type: no\n    values: [a]\n    default: a\n')
+    expect(problems(yaml)).toEqual(['E022 keys.A.type', 'E024 keys.A.values'])
+  })
+
+  it('has no field for an option that is not in till.yml', () => {
+    const result = parseManifest(K('  A:\n    kind: public\n    optional: true\n'))
+    expect(result.ok && Object.keys(result.manifest.keys[0]!)).toEqual([
+      'name',
+      'kind',
+      'type',
+      'optional',
+      'values_by_env',
+    ])
+  })
+})
+
+describe('parseManifest, a file that is not YAML', () => {
+  const secret = (value: string) =>
+    parseManifest(K(`  A:\n    kind: secret\n    local: ${value}\n`)).errors
+
+  it('never shows the text of the file: a line can hold a secret', () => {
+    const values = [
+      '"sk_live_x',
+      '|sk_live_x',
+      '@sk_live_x',
+      '"a" sk_live_x',
+      '"\\qsk_live_x"',
+      '"\\U5k_live_x"',
+      '{sk_live_x',
+      '[sk_live_x',
+      'x: sk_live_x: y',
+      'x\n sk_live_x',
+      'x\n    local: sk_live_x',
+      '*sk_live_x',
+      '!sk_live_x!',
+    ]
+    for (const value of values) {
+      const errors = secret(value)
+      expect(errors.length, value).toBeGreaterThan(0)
+      expect(new Set(errors.map(e => e.code)), value).toEqual(new Set(['E000']))
+      expect(JSON.stringify(errors), value).not.toMatch(/k_live|sk_|5k/)
+    }
+  })
+
+  it('says what is wrong, and where', () => {
+    const message = (value: string) => secret(value).map(e => e.message)
+    expect(message('|sk_live_x')).toEqual([
+      'Block scalar header includes extra characters at line 9, column 13',
+    ])
+    expect(message('"\\qsk_live_x"')).toEqual(['Invalid escape sequence at line 9, column 13'])
+    expect(message('{a b: [1 2: 3}')[0]).toMatch(/ at line \d+, column \d+$/)
+    expect(message('*sk_live_x')).toEqual([
+      'Unresolved alias (the anchor must be set before the alias)',
+    ])
+  })
+})
+
+describe('parseManifest, a name of Object.prototype', () => {
+  const problems = (yaml: string) => parseManifest(yaml).errors.map(e => `${e.code} ${e.path}`)
+
+  it('is not a field of an environment', () => {
+    for (const value of ['x', '{ a: b }'])
+      expect(
+        problems(`version: 1\nenvironments:\n  a:\n    constructor: ${value}\nkeys: {}\n`),
+      ).toEqual(['E011 environments.a.constructor'])
+  })
+
+  it('is not a target', () => {
+    const live = `live:\n  publish: neon\n  url: ws://x\n  sync_on_change: [toString]\n`
+    const targets = 'targets:\n  h: { type: heroku, token: env:T, environments: { local: a } }\n'
+    expect(problems(`${E}keys: {}\n${targets}${live}`)).toEqual(['E050 live.sync_on_change'])
+  })
+
+  it('can be the name of an environment', () => {
+    const yaml = 'version: 1\nenvironments:\n  constructor: {}\nkeys:\n  A:\n    kind: public\n'
+    expect(problems(yaml)).toEqual(['E029 keys.A.constructor'])
+    const result = parseManifest(`${yaml}    default: x\n`)
+    expect(result.ok && sourceOf(result.manifest.keys[0]!, 'constructor')).toEqual({
+      type: 'default',
+      value: 'x',
+    })
   })
 })

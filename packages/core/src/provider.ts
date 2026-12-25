@@ -64,28 +64,31 @@ export function failAll<T extends Resolution | Description>(
   return new Map(references.map(r => [r.raw, { ok: false, error } as T]))
 }
 
+/** The object of a JSON text, or `undefined` for each other text. */
+function parseObject(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    const isObject = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+    return isObject ? (parsed as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Reads one field of a JSON object, for `aws-sm://...#key` and the like. The error never holds
  * the secret.
  */
 export function jsonField(text: string, key: string, where: string): Resolution {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
+  const parsed = parseObject(text)
+  if (!parsed)
     return {
       ok: false,
       error: storeError('invalid', `${where} is not a JSON object, so #${key} cannot be read`),
     }
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-    return {
-      ok: false,
-      error: storeError('invalid', `${where} is not a JSON object, so #${key} cannot be read`),
-    }
-  if (!(key in parsed))
+  if (!Object.hasOwn(parsed, key))
     return { ok: false, error: storeError('not_found', `${where} has no field "${key}"`) }
-  const value = (parsed as Record<string, unknown>)[key]
+  const value = parsed[key]
   return {
     ok: true,
     value: typeof value === 'string' ? value : JSON.stringify(value),
@@ -116,7 +119,9 @@ export function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<s
   const groups = new Map<string, T[]>()
   for (const item of items) {
     const k = key(item)
-    groups.set(k, [...(groups.get(k) ?? []), item])
+    const group = groups.get(k)
+    if (group) group.push(item)
+    else groups.set(k, [item])
   }
   return groups
 }

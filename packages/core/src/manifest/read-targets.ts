@@ -166,7 +166,7 @@ function readSyncOnChange(
     return null
   }
   for (const name of list)
-    if (!(isMap(targets) && name in targets))
+    if (!(isMap(targets) && Object.hasOwn(targets, name)))
       report.fail('E050', 'live.sync_on_change', `"${name}" is not a target`)
   return list
 }

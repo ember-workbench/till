@@ -60,7 +60,9 @@ function tsType(key: KeyModel, imports: Set<string>, enums: string[]): string {
 function tsArguments(key: KeyModel, type: string): string[] {
   const def = typedDefault(key)
   const args = [type]
-  if (def !== undefined) args.push(tsLiteral(def))
+  // `publicKey(json, text)` reads a text as JSON, so a json string keeps its quotation marks.
+  if (def !== undefined)
+    args.push(tsLiteral(key.type === 'json' && typeof def === 'string' ? JSON.stringify(def) : def))
   if (key.optional) args.push(...(def === undefined ? ['undefined'] : []), '{ optional: true }')
   return args
 }
@@ -176,6 +178,10 @@ function pythonType(key: KeyModel, imports: Set<string>): { type: string; litera
   return { type, literal: false }
 }
 
+/** The text between the quotation marks of a docstring: a mark at the end would close it. */
+const pythonDocstring = (text: string) =>
+  text.replace(/\\|"""|"$/g, match => match.replace(/./g, '\\$&'))
+
 function pythonLines(key: KeyModel, kind: string, type: string): string[] {
   const def = typedDefault(key)
   const none = key.optional && def === undefined ? ' | None' : ''
@@ -183,7 +189,7 @@ function pythonLines(key: KeyModel, kind: string, type: string): string[] {
   if (def !== undefined) line += ` = ${pythonLiteral(def)}`
   else if (key.optional) line += ' = None'
   if (!key.description) return [line]
-  return [line, `    """${key.description.replace(/"""/g, '\\"\\"\\"')}"""`]
+  return [line, `    """${pythonDocstring(key.description)}"""`]
 }
 
 export function generatePython(manifest: ManifestModel): string {
