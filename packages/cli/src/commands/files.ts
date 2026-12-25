@@ -200,11 +200,13 @@ export interface Guess {
 const looksSecret = (value: string) =>
   SECRET_PART.test(value) || (SECRET_START.test(value) && !PORT_PATH.test(value))
 
+const isForBrowser = (name: string, value: string) =>
+  PUBLIC_WORDS.test(name) && BROWSER_VALUE.test(value)
+
 function guessKind(name: string, value: string): Guess['kind'] {
-  const isPublic = PUBLIC_WORDS.test(name)
   // A value that looks like a secret wins: `till init` writes the other values to till.yml.
-  if (looksSecret(value) && !(isPublic && BROWSER_VALUE.test(value))) return 'secret'
-  if (isPublic) return 'public'
+  if (looksSecret(value) && !isForBrowser(name, value)) return 'secret'
+  if (PUBLIC_WORDS.test(name)) return 'public'
   return SECRET_WORDS.test(name) ? 'secret' : 'server'
 }
 
