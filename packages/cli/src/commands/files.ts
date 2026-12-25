@@ -226,15 +226,15 @@ const DOTENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)?\s*$/
 // line of a base64 text with `=="`.
 const DOTENV_KEY = /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=(?!=?$|=["']$)/
 const QUOTED = /^(["'])([\s\S]*?)\1\s*(?:#.*)?$/
+// In a value of more than one line, the first mark is the end, as in the dotenv packages.
+const QUOTED_LINES = /^(["'])((?:(?!\1)[\s\S])*)\1\s*(?:#.*)?$/
 
 /** The value of a quoted text and the count of the next lines that it uses, or `undefined`. */
 function readQuoted(first: string, next: string[]): { value: string; used: number } | undefined {
   if (!/^["']/.test(first)) return undefined
   let text = first
   for (let used = 0; used <= next.length; used++) {
-    const match = QUOTED.exec(text)
-    // In a value of more than one line, the first mark is the end, as in the dotenv packages.
-    if (match && used > 0 && match[2]!.includes(match[1]!)) return undefined
+    const match = (used === 0 ? QUOTED : QUOTED_LINES).exec(text)
     if (match) return { value: match[2]!, used }
     // A new key starts here: the quotation mark did not start a value of more than one line.
     if (used < next.length && DOTENV_KEY.test(next[used]!)) return undefined
