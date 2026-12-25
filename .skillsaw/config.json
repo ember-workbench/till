@@ -10,5 +10,11 @@
   },
   "tracker": {
     "pagesUrl": "https://ember-workbench.dev/till"
+  },
+  "quality": {
+    "gate": {
+      "min": 95,
+      "margin": 1
+    }
   }
 }

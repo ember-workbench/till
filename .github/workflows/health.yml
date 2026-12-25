@@ -1,0 +1,30 @@
+name: health
+
+# The health gate of Skillsaw. Each package must keep its minimum score; the minimums are in
+# .skillsaw/config.json. The versions are fixed, because a new version can change the score of
+# the same code.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: health-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    name: health
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pipx install lizard==1.26.2
+      - run: npx -y @skillsaw/cli@0.26.0 quality gate
