@@ -4,12 +4,14 @@
 # this file, so do not rename it.
 name: release
 
-# Two steps, so a release is always a deliberate act:
+# One deliberate act releases: the merge of the version PR.
 #
-#   push to main   changesets opens or updates the "chore: version packages" PR.
-#                  Merging it bumps versions and changelogs. Nothing publishes.
+#   push to main   changesets opens or updates the "chore: version packages" PR. When no
+#                  changesets are left (the version PR was merged), the release App tags the
+#                  version, if the tag is not there yet.
 #   push a v* tag  publishes each version that a registry does not have, and creates the
-#                  GitHub release. The tag must be on main and match every public npm package:
+#                  GitHub release. The tag must be on main and match every public npm package.
+#                  Without the release App, push the tag yourself:
 #
 #                    git tag -a v1.2.3 -m v1.2.3 && git push origin v1.2.3
 #
@@ -60,6 +62,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # No publish-script: with nothing to version, the action does nothing.
       - name: Open or update the version PR
+        id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         # changesets/action v2 renamed every input; the v1 names fail the step.
         with:
@@ -67,6 +70,32 @@ jobs:
           commit-message: 'chore: version packages'
           pr-title: 'chore: version packages'
           github-token: ${{ steps.app-token.outputs.token }}
+      # No changesets are left, so the version PR was merged (or nothing waits). A version with no
+      # tag gets one, and the tag starts the publish. The App token pushes it: GitHub starts no
+      # workflow for a tag pushed with GITHUB_TOKEN.
+      - name: Tag the version
+        if: steps.changesets.outputs.has-changesets == 'false'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -e "
+            const fs = require('node:fs')
+            const pkg = fs.readdirSync('packages')
+              .map(dir => 'packages/' + dir + '/package.json')
+              .filter(file => fs.existsSync(file))
+              .map(file => JSON.parse(fs.readFileSync(file, 'utf8')))
+              .find(pkg => !pkg.private)
+            console.log(pkg ? pkg.version : '')")
+          [[ -n "$version" ]] || { echo "no version to tag"; exit 0; }
+          tag="v$version"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "$tag exists"; exit 0
+          fi
+          obj=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$tag" -f message="$tag" \
+            -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$obj" >/dev/null
+          echo "pushed $tag"
 
   # A tag can point anywhere. Only reviewed code on main publishes, and only under the version
   # that the version PR gave it. Each publish job needs this job.

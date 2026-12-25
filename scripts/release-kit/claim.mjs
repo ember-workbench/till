@@ -57,6 +57,18 @@ export const claimSteps = (name, config, stubDir) => [
   lockdownArgs(name),
 ]
 
+/**
+ * Waits until the registry shows the stub. npm processes a new package for some minutes after
+ * the publish, and `npm deprecate` and `npm access` fail with 404 until it is done.
+ */
+export async function waitForStub(name, fetch, { tries = 90, delayMs = 10_000, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  for (let i = 0; i < tries; i += 1) {
+    if ((await npmLatest(name, fetch)).versions?.includes(STUB_VERSION)) return true
+    if (i < tries - 1) await sleep(delayMs)
+  }
+  return false
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
   const name = args.find(arg => !arg.startsWith('--'))
@@ -103,6 +115,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (const step of steps) {
       console.log(`\n$ npm ${step.join(' ')}`)
       execFileSync('npm', step, { stdio: 'inherit' })
+      if (step[0] === 'publish') {
+        console.log(`\nWaiting until npm shows ${name}@${STUB_VERSION} (npm processes a new package first)...`)
+        if (!(await waitForStub(name, fetch))) {
+          console.error(`${name}@${STUB_VERSION} is not on npm after 15 minutes. Run the other steps by hand later.`)
+          process.exit(1)
+        }
+      }
     }
     console.log(`\n${name} is claimed. The next tag release publishes its first real version.`)
   } finally {
