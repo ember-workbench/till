@@ -177,12 +177,19 @@ export async function scan(argv: string[], deps: Deps): Promise<number> {
 }
 
 const SECRET_WORDS =
-  /(SECRET|PASS|PWD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|_KEY$|^DATABASE_URL$|_DSN$|AUTH)/
+  /(SECRET|PASSW|(?<!COM|BY)PASS(?!ENGER|IVE)|PWD|TOKEN|PRIVATE|CREDENTIAL|API_KEY|ACCESS_KEY|_KEY$|^DATABASE_URL$|_DSN$|AUTH)/
 const PUBLIC_WORDS = /(PUBLIC|PUBLISHABLE|^VITE_|^NEXT_PUBLIC_|^EMBER_)/
 
-// A password in a URL, a private key, a JWT, and the prefixes of the keys of common services.
-const SECRET_VALUE =
-  /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]*:[^/\s@]+@|^-----BEGIN |^eyJ|^(sk|rk|whsec)[_-]|^gh[a-z]_|^github_pat_|^glpat-|^xox[a-z]-|^A[KS]IA|^AIza/i
+// The start of a value that is secret: a password in a URL, a JWT, and the prefixes of the keys of
+// common services. The case counts: `Asia/Tokyo` and the locale `sk_SK.UTF-8` are not secret.
+const SECRET_START =
+  /^["']?([A-Za-z][A-Za-z0-9+.-]*:\/\/[^/\s:]*:.+@|eyJ|(sk|rk|whsec)[_-](?![Ss][Kk][.,:;@])\S{8}|gh[a-z]_|github_pat_|glpat-|xox[a-z]-|AKIA|ASIA[A-Z0-9]{12}|AIza)/
+// A key or a certificate.
+const SECRET_PART = /-----BEGIN /
+// `http://localhost:5173/@vite/client`: a port and a path, not a password.
+const PORT_PATH = /^(https?|wss?):\/\/[^/\s@:]+:\d{1,5}\/([^\s@]*\/)?@[^@]*$/
+// A JWT or a Google key. With a public name it is for the browser, as in Supabase and Firebase.
+const BROWSER_VALUE = /^(eyJ|AIza)\S*$/
 
 export interface Guess {
   name: string
@@ -190,10 +197,14 @@ export interface Guess {
   type: 'string' | 'int' | 'bool' | 'url'
 }
 
+const looksSecret = (value: string) =>
+  SECRET_PART.test(value) || (SECRET_START.test(value) && !PORT_PATH.test(value))
+
 function guessKind(name: string, value: string): Guess['kind'] {
+  const isPublic = PUBLIC_WORDS.test(name)
   // A value that looks like a secret wins: `till init` writes the other values to till.yml.
-  if (SECRET_VALUE.test(value)) return 'secret'
-  if (PUBLIC_WORDS.test(name)) return 'public'
+  if (looksSecret(value) && !(isPublic && BROWSER_VALUE.test(value))) return 'secret'
+  if (isPublic) return 'public'
   return SECRET_WORDS.test(name) ? 'secret' : 'server'
 }
 

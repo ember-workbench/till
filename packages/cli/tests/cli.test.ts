@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import type { Provider, Reference } from '@till-ts/core'
 import { storeError } from '@till-ts/core'
+import { parseManifest } from '@till-ts/core/manifest'
 
 import { createAlarm, eventReply } from '../src/commands/watch.js'
 import { parseArgs } from '../src/context.js'
@@ -1783,6 +1784,71 @@ describe('till init and a secret with a name that does not say so', () => {
     expect(text + w.all()).not.toMatch(/hunter2/i)
     expect(text).toContain('default: https://api.acme.test')
     expect(w.out.text).toContain('9 secrets now have a reference')
+  })
+})
+
+describe('till init and the value of a key', () => {
+  /** Runs `till init --from .env` in a new folder. `text` is `undefined` with no till.yml. */
+  async function initFrom(env: string) {
+    const folder = mkdtempSync(join(tmpdir(), 'till-init-'))
+    const w = world()
+    w.deps.cwd = folder
+    writeFileSync(join(folder, '.env'), env)
+    const code = await main(['init', '--from', '.env'], w.deps)
+    const file = join(folder, 'till.yml')
+    const text = existsSync(file) ? readFileSync(file, 'utf8') : undefined
+    return { code, text, keys: parseManifest(text ?? '').manifest?.keys, all: w.all() }
+  }
+
+  it.each([
+    ['TZ', 'Asia/Tokyo'],
+    ['GCP_REGION', 'asia-northeast1'],
+    ['GCS_LOCATION', 'ASIA'],
+    ['MARKET', 'ASIAPACIFIC'],
+    ['DEFAULT_LOCALE', 'sk_SK'],
+    ['LANG', 'sk_SK.UTF-8'],
+    ['LANGUAGE', 'sk_SK:sk:en'],
+    ['LOCALES', 'sk-sk,cs-cz,en-gb'],
+    ['COMPASS_URL', 'https://compass.acme.test'],
+    ['PASSENGER_LIMIT', '30'],
+    ['BYPASS_CACHE', 'true'],
+    ['FTP_PASSIVE', 'true'],
+    ['ASSET_URL', 'http://localhost:5173/@vite/client'],
+    ['NPM_REGISTRY', 'https://npm.acme.test:4873/npm/@acme'],
+    ['LOGIN_URL', 'ssh://git@git.acme.test:22/acme/app.git'],
+  ])('keeps the setting %s=%s as a server key with its value', async (name, value) => {
+    const { keys } = await initFrom(`${name}=${value}\n`)
+    expect(keys).toEqual([expect.objectContaining({ name, kind: 'server', default: value })])
+  })
+
+  it.each([
+    ['NEXT_PUBLIC_SUPABASE_ANON_KEY', 'eyJhbGciOiJIUzI1NiJ9.e30.c2ln'],
+    ['VITE_FIREBASE_API_KEY', 'AIzaSyExample'],
+    ['VITE_DEV_SERVER', 'http://localhost:5173/@vite/client'],
+  ])('keeps %s=%s public: its name and its value are for the browser', async (name, value) => {
+    const { keys } = await initFrom(`${name}=${value}\n`)
+    expect(keys).toEqual([expect.objectContaining({ name, kind: 'public', default: value })])
+  })
+
+  it.each([
+    ['a password with a slash', 'CACHE_URL=redis://:hunt/er2@cache:6379'],
+    ['a password with digits and a slash', 'CACHE_URL=redis://app:12/hunter2@cache:6379'],
+    ['a password with a slash at its end', 'CACHE_URL=redis://app:12/@hunter2:6379'],
+    ['a password with a slash and an @', 'CACHE_URL=https://app:12/@hunter2/@cache'],
+    ['a password with a space', 'DB="postgres://app:hunter2 hunter2@db/app"'],
+    ['a user name with an @', 'DB=postgres://app@db:hunter2@db.acme.test/app'],
+    ['a scheme in capitals', 'DB=POSTGRES://app:hunter2@db/app'],
+    ['a URL and a quotation mark with no end', 'DB="postgres://app:hunter2@db/app\nA=1'],
+    ['a token and a quotation mark with no end', "STRIPE='sk_live_hunter2\nA=1"],
+    ['a private key in a JSON text', `SA={"k":"-----BEGIN PRIVATE KEY-----\\nhunter2"}`],
+    ['a name with COM before PASSWORD', 'TELECOMPASSWORD=hunter2'],
+    ['a public name', 'NEXT_PUBLIC_API=https://app:hunter2@api.acme.test'],
+    ['a public name and a key of a server', 'NEXT_PUBLIC_STRIPE=sk_live_hunter2'],
+  ])('writes a reference for %s', async (_what, env) => {
+    const { code, text, all } = await initFrom(`${env}\n`)
+    expect(code).toBe(0)
+    expect(text).toContain('    kind: secret\n')
+    expect(text! + all).not.toContain('hunter2')
   })
 })
 
