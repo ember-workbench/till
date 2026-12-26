@@ -101,7 +101,6 @@ export const REPO = [
     'In the repo',
   ],
   ['This site and the guide', 'In the repo'],
-  ['The first release to npm, RubyGems and PyPI', 'Planned'],
   ['1.0: version 1 of <code>till.yml</code> becomes stable', 'Planned'],
 ]
 
@@ -190,7 +189,7 @@ function head(page, up) {
     <meta property="og:image" content="${ORIGIN}og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Till: one manifest for each secret and setting." />
+    <meta property="og:image:alt" content="Till: One manifest for each secret and setting." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#1b1c1e" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
