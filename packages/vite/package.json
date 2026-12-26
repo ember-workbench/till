@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/vite",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Till for Vite: the virtual module virtual:till/public with the public keys only, bake and inject modes, and two guards that fail the build when a secret gets into browser code.",
   "keywords": [
     "till",

@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/vault",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "The HashiCorp Vault and OpenBao store for Till: vault:// references to KV v2.",
   "keywords": [
     "till",

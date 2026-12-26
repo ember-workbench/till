@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/dovetail",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Live updates for Till through Dovetail: the watcher, the publishers and the notice client. Public values and notices only, never secrets.",
   "keywords": [
     "till",
