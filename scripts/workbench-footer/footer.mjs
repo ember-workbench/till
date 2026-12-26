@@ -11,7 +11,7 @@
 // The settings of a repo are in workbench-footer.json at the repo root:
 //
 //   slug     the slug of the tool in family.json, or null for a site that is not on the bench
-//   name     the name of the site (default: the name in family.json)
+//   name     the name of a site that is not in family.json (a tool has its name there)
 //   logo     the gem (default: the gem of the tool on the Workbench page)
 //   hub      true only for the Workbench page itself
 //   holders  more licence holders, after Joe Gaudet
@@ -102,7 +102,7 @@ const normal = href => href.replace(/index\.html$/, '').replace(/^\.\//, '')
 export function renderHeader(config, family, { up = '', page = 'index.html' } = {}) {
   const tool = family.tools.find(t => t.slug === config.slug)
   if (config.slug && !tool) throw new Error(`no tool "${config.slug}" in family.json`)
-  const name = config.name ?? tool?.name
+  const name = tool?.name ?? config.name
   const file = href =>
     config.indexFile && (href === '' || href.endsWith('/')) ? `${href}${config.indexFile}` : href
   const at = href => (absolute(href) ? href : file(`${up}${href}`))
@@ -154,7 +154,7 @@ ${list}
 export function renderFooter(config, family, { up = '', page = 'index.html' } = {}) {
   const tool = family.tools.find(t => t.slug === config.slug)
   if (config.slug && !tool) throw new Error(`no tool "${config.slug}" in family.json`)
-  const name = config.name ?? tool?.name
+  const name = tool?.name ?? config.name
   if (!name) throw new Error('workbench-footer.json needs a name or a slug')
   // With indexFile, a link to a folder names its file, so the pages also open from file://.
   const file = href =>
@@ -186,10 +186,10 @@ export function renderFooter(config, family, { up = '', page = 'index.html' } = 
       ([kind, label, of]) =>
         `<div class="wb-kind"><span>${label}</span>\n<ul class="wb-tools" data-kind="${kind}">\n${of.map(item).join('\n')}\n</ul>\n</div>`,
     )
-  const lead = config.hub ? 'The Ember Workbench tools' : tool ? 'Part of Ember Workbench' : 'More from Ember Workbench'
+  const lead = tool ? 'Part of Ember Workbench' : 'More from Ember Workbench'
   const badge = config.hub
-    ? `<strong>${lead}</strong>`
-    : `<a href="${family.workbench.url}"><img src="${family.workbench.url}images/logo.svg" alt="" width="16" height="16"> ${lead}</a>`
+    ? ''
+    : `<p class="wb-family"><a href="${family.workbench.url}"><img src="${family.workbench.url}images/logo.svg" alt="" width="16" height="16"> ${lead}</a></p>\n`
 
   return `<footer class="wb-footer">
 <div class="wb-inner">
@@ -205,8 +205,7 @@ ${rows.join('\n')}
 </div>
 ${config.notice ? `<p class="wb-notice">${config.notice}</p>\n` : ''}<div class="wb-end">
 <p class="wb-brand">MIT © <a class="wb-holder" href="${holder.url}"><img src="${holder.photo}" alt="" width="22" height="22">${esc(holder.name)}</a>${more}</p>
-<p class="wb-family">${badge}</p>
-<ul class="wb-links">
+${badge}<ul class="wb-links">
 <li><a href="${family.workbench.url}status/">Status</a></li>
 <li><a href="${family.workbench.url}knowledge-base/">Knowledge base</a></li>
 </ul>
@@ -305,6 +304,8 @@ export function plan(root) {
     if (target.type === 'html') {
       out.set(posix.join(target.root, CSS_LINK), [css, false])
       if (landing && !config.hub) out.set(posix.join(target.root, 'workbench-landing.css'), [landing, false])
+      // A static guide loads the guide styles too: "guide": true.
+      if (guide && target.guide) out.set(posix.join(target.root, 'workbench-guide.css'), [guide, false])
       for (const page of target.pages) {
         const file = posix.join(target.root, page)
         const up = '../'.repeat(page.split('/').length - 1)

@@ -7,6 +7,11 @@
   scrollbar-width: thin;
   scrollbar-color: #54565d transparent;
 }
+/* A link has the colour of its text. A site gives a link in a text its line. */
+:where(.wb-page) a {
+  color: inherit;
+}
+
 html {
   scroll-padding-top: 84px;
   background: #1b1c1e;

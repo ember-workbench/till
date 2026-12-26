@@ -341,7 +341,8 @@
 
   .wb-header .wb-nav,
   .wb-header:not(.wb-hub) .wb-home span,
-  .wb-header .wb-search :is(.wb-search-label, .wb-search-key) {
+  .wb-header .wb-search .wb-search-label,
+  .wb-search .wb-search-key {
     display: none;
   }
 
