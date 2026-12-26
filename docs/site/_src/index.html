@@ -91,7 +91,7 @@ og-description: till.yml lists each key that an app needs. The values stay in th
     <main id="main">
       <section class="features container section" aria-label="What Till does">
         <article>
-          <h3>References, not values</h3>
+          <h3>References to the stores</h3>
           <p>
             Each key points to a value in a store. Till keeps no value at rest. The store keeps
             the encryption, the access list, the audit log and the rotation.
@@ -174,10 +174,10 @@ og-description: till.yml lists each key that an app needs. The values stay in th
       <section class="container section" aria-labelledby="manifest-title">
         <h2 id="manifest-title">The manifest</h2>
         <p class="section-lead">
-          This is the <code>till.yml</code> of an example app, Acme. Each key has a kind:
-          <span class="kind kind-secret">secret</span> stays on the server and Till never prints
-          it, <span class="kind kind-server">server</span> is server config that is not
-          sensitive, and only <span class="kind kind-public">public</span> keys can go to a
+          This is the <code>till.yml</code> of an example app, Acme. Each key has a kind. A
+          <span class="kind kind-secret">secret</span> key stays on the server, and Till never
+          prints it. A <span class="kind kind-server">server</span> key is server config that is
+          not sensitive. Only <span class="kind kind-public">public</span> keys can go to a
           browser.
         </p>
         <p class="file">till.yml</p>
@@ -518,7 +518,7 @@ export default {
               </tr>
               <tr>
                 <th scope="row">Ready to use today</th>
-                <td>No, not released</td>
+                <td>Not released yet</td>
                 <td>Yes</td>
                 <td>Yes</td>
                 <td>Yes</td>

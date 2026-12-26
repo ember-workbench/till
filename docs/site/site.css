@@ -10,11 +10,85 @@
   --brand-brass-ink: #422006;
   /* Amber-700, the same as the brand brass: it is dark enough for small text on white. */
   --eyebrow-color: #a16207;
-  --pico-font-family-sans-serif:
+  /* BRAND.md section 10: Inter for text, JetBrains Mono for code. */
+  --font-sans:
     Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --pico-font-family-sans-serif: var(--font-sans);
+  --pico-font-family-monospace: var(--font-mono);
+  --pico-font-family: var(--pico-font-family-sans-serif);
+  /* light-dark() in the code colours follows the scheme of the page. */
+  color-scheme: light dark;
   --space-gutter: clamp(1rem, 4vw, 2rem);
   --space-section: clamp(3rem, 8vw, 6rem);
   --measure: 42rem;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* The type scale of BRAND.md section 10. */
+body {
+  font: 400 1rem/1.65 var(--font-sans);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.section > h2 {
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+/* Code blocks: the GitHub high-contrast pair (BRAND.md section 11), github-light-high-contrast
+   and github-dark-high-contrast. A block follows the scheme of the page. Till has no highlighter
+   yet, so a block uses --code-fg; the --tok-* colours are for a highlighter. */
+:root {
+  --code-bg: light-dark(#ffffff, #0a0c10);
+  --code-fg: light-dark(#0e1116, #f0f3f6);
+  --code-line: light-dark(#d1d9e0, #3d444d);
+  --tok-key: light-dark(#a0111f, #ff9492); /* keywords, operators */
+  --tok-fn: light-dark(#622cbc, #dbb7ff); /* functions, commands */
+  --tok-str: light-dark(#032563, #addcff); /* strings */
+  --tok-num: light-dark(#023b95, #91cbff); /* numbers, constants, variables */
+  --tok-com: light-dark(#66707b, #bdc4cc); /* comments */
+  --tok-tag: light-dark(#024c1a, #72f088); /* tags, inserted lines */
+}
+
+pre {
+  position: relative;
+  padding: 1rem 1.1rem;
+  overflow-x: auto;
+  border: 1px solid var(--code-line);
+  border-radius: 0.7rem;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font-size: 0.82rem;
+  line-height: 1.7;
+}
+
+pre > code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+code {
+  font-size: 0.86em;
 }
 
 /* Same selectors as Pico so these win by source order. Light values, and the values that both
@@ -218,7 +292,7 @@
 
 .hero h1 {
   margin-bottom: 1.25rem;
-  font-size: clamp(2.5rem, 6vw, 4.5rem);
+  font-size: clamp(2.4rem, 6vw, 4.25rem);
   font-weight: 800;
   line-height: 1.05;
   letter-spacing: -0.03em;
@@ -895,7 +969,7 @@ main > .section:last-child {
   margin-top: 3rem;
   padding-top: 2rem;
   border-top: 1px solid var(--pico-muted-border-color);
-  font-size: 1.55rem;
+  font-size: 1.6rem;
   scroll-margin-top: 4.5rem;
 }
 
@@ -911,6 +985,37 @@ main > .section:last-child {
 
 .doc pre {
   margin-bottom: 1.5rem;
+}
+
+/* Each h2 and h3 is a link to itself (scripts/build-site.mjs). The # is CSS, so the search index
+   does not show it. */
+.doc .anchor {
+  color: inherit;
+  text-decoration: none;
+}
+
+.doc .anchor:is(:hover, :focus-visible)::after {
+  content: ' #' / '';
+  color: var(--pico-muted-color);
+}
+
+/* The copy button of a guide code block (site.js), with room for it at the end of each line. */
+.doc pre:has(> button.copy) {
+  padding-right: 4.8rem;
+}
+
+.doc pre > button.copy {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  width: auto;
+  margin: 0;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--code-line);
+  border-radius: 0.4rem;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  font: 500 0.75rem/1.4 var(--font-sans);
 }
 
 .doc table {
@@ -1074,6 +1179,23 @@ body .site-nav :focus-visible {
   }
 }
 
+/* The search box is in a shadow root that has light tokens. A rule on the host wins over :host,
+   so these dark tokens keep the box and its palette readable on the dark bar in both themes. */
+body .site-nav [data-scribe-palette] {
+  --background: oklch(14.5% 0 0);
+  --foreground: oklch(98.5% 0 0);
+  --popover: oklch(20.5% 0 0);
+  --popover-foreground: oklch(98.5% 0 0);
+  --muted: oklch(26.9% 0 0);
+  --muted-foreground: oklch(70.8% 0 0);
+  --accent: oklch(26.9% 0 0);
+  --accent-foreground: oklch(98.5% 0 0);
+  --border: oklch(100% 0 0 / 0.1);
+  --input: oklch(100% 0 0 / 0.15);
+  --ring: oklch(55.6% 0 0);
+  color-scheme: dark;
+}
+
 /* A wood grain under the hero, the same on each Workbench site. It is drawn by an SVG filter:
    long, thin noise, cut into bands. */
 .hero-band > .wood {
@@ -1084,4 +1206,12 @@ body .site-nav :focus-visible {
   background: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'1600'%20height%3D'900'%20viewBox%3D'0%200%201600%20900'%20preserveAspectRatio%3D'none'%3E%3Cfilter%20id%3D'g'%20x%3D'0'%20y%3D'0'%20width%3D'100%25'%20height%3D'100%25'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'0.0006%200.009'%20numOctaves%3D'2'%20seed%3D'11'%2F%3E%3CfeColorMatrix%20type%3D'matrix'%20values%3D'0%200%200%200%201%20%200%200%200%200%200.83%20%200%200%200%200%200.64%20%201%200%200%200%200'%2F%3E%3CfeComponentTransfer%3E%3CfeFuncA%20type%3D'table'%20tableValues%3D'0%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200%200%200.35%201%200.35%200%200'%2F%3E%3C%2FfeComponentTransfer%3E%3C%2Ffilter%3E%3Crect%20width%3D'1600'%20height%3D'900'%20filter%3D'url(%23g)'%20opacity%3D'1'%2F%3E%3C%2Fsvg%3E")
     center / cover no-repeat;
   opacity: 0.12;
+}
+
+/* After each font shorthand: JetBrains Mono joins => and |> into one glyph. Code must show each
+   character. */
+code,
+pre {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
 }

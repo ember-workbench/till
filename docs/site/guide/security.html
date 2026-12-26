@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -86,8 +86,8 @@
 <p class="eyebrow">Reference</p>
 <h1>Security model</h1>
 <p class="lead">
-  Till keeps no value. This page tells what Till does with a value when it reads one, where a
-  value can still leak, and what to do about it.
+  Till keeps no value. When Till reads a value, it keeps the value in memory only. A value can
+  still leak in some places. For each place, read what to do.
 </p>
 <ul class="jump">
   <li><a href="#rest">No value at rest</a></li>
@@ -100,7 +100,7 @@
   <li><a href="#planned">Planned</a></li>
 </ul>
 
-<h2 id="rest">No value at rest</h2>
+<h2 id="rest"><a class="anchor" href="#rest">No value at rest</a></h2>
 <p>
   Till holds no secret value at rest (ADR-0001). <code>till.yml</code> maps each key to a
   reference in a store. Till reads the value only when a process starts, a check runs, a sync
@@ -125,7 +125,7 @@
   </li>
 </ul>
 
-<h2 id="output">No value on disk or in output</h2>
+<h2 id="output"><a class="anchor" href="#output">No value on disk or in output</a></h2>
 <ul>
   <li><code>till run</code> puts the values in the env of the child only. It writes no file.</li>
   <li>
@@ -143,7 +143,7 @@
   <li>Till sends no telemetry.</li>
 </ul>
 
-<h2 id="env">Env vars</h2>
+<h2 id="env"><a class="anchor" href="#env">Env vars</a></h2>
 <p>
   A value in an env var can leak through a crash report, <code>printenv</code> in a CI log, or
   <code>/proc/&lt;pid&gt;/environ</code>. Do these steps:
@@ -154,7 +154,7 @@
   <li>Set the scrub settings of Sentry and of other error services, so that they remove env vars from reports.</li>
 </ol>
 
-<h2 id="browser">The browser</h2>
+<h2 id="browser"><a class="anchor" href="#browser">The browser</a></h2>
 <p>
   Only <code>public</code> keys go to the browser. Three guards stop a secret on its way into the
   Ember bundle: the <code>TillPublic</code> type, the Vite plugin and <code>till scan</code> of
@@ -165,7 +165,7 @@
   find of the scan tells you to rotate the key, because an older build can have it.
 </p>
 
-<h2 id="wire">Live updates and sync</h2>
+<h2 id="wire"><a class="anchor" href="#wire">Live updates and sync</a></h2>
 <ul>
   <li>
     No <code>secret</code> or <code>server</code> value goes over Dovetail or stays in its
@@ -182,7 +182,7 @@
   </li>
 </ul>
 
-<h2 id="identity">Identities</h2>
+<h2 id="identity"><a class="anchor" href="#identity">Identities</a></h2>
 <ul>
   <li>
     Give each host a keyless identity: an IAM role, GitHub OIDC, workload identity or a managed
@@ -195,7 +195,7 @@
   </li>
 </ul>
 
-<h2 id="leak">After a leak</h2>
+<h2 id="leak"><a class="anchor" href="#leak">After a leak</a></h2>
 <ol>
   <li>Rotate the value in the store.</li>
   <li>
@@ -205,7 +205,7 @@
   <li>Remove the leaked copy, for example a <code>.env</code> file or a chat message.</li>
 </ol>
 
-<h2 id="planned">Planned</h2>
+<h2 id="planned"><a class="anchor" href="#planned">Planned</a></h2>
 <p>
   The spec has a threat model (<code>spec/THREAT-MODEL.md</code>), and the CLI tests run each
   command against fake stores and fail if the output holds a value. These parts are not done yet:

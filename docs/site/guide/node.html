@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -100,7 +100,7 @@
   <li><a href="#next">Next.js</a></li>
 </ul>
 
-<h2 id="install">Install</h2>
+<h2 id="install"><a class="anchor" href="#install">Install</a></h2>
 <pre><code>pnpm add @till-ts/node
 pnpm add -D @till-ts/cli</code></pre>
 <p>
@@ -108,7 +108,7 @@ pnpm add -D @till-ts/cli</code></pre>
   that the app uses, for example <code>@till-ts/aws</code>. Requirements: Node 22.12 or later.
 </p>
 
-<h2 id="gen">The module</h2>
+<h2 id="gen"><a class="anchor" href="#gen">The module</a></h2>
 <p>Add the path of the TypeScript module to <code>till.yml</code>, then run <code>till gen</code>.</p>
 <pre><code>gen:
   ts: src/till.gen.ts</code></pre>
@@ -135,7 +135,7 @@ export const manifest = defineManifest({
   <code>till gen --check</code> in CI.
 </p>
 
-<h2 id="load">load()</h2>
+<h2 id="load"><a class="anchor" href="#load">load()</a></h2>
 <p class="file">src/server.ts</p>
 <pre><code>import { load } from '@till-ts/node'
 import { manifest } from './till.gen.ts'
@@ -156,7 +156,7 @@ const workers = env.WEB_CONCURRENCY              // number, 2 by default</code><
   then <code>TILL_ENV</code>, then the first local environment.
 </p>
 
-<h2 id="boot">The start check</h2>
+<h2 id="boot"><a class="anchor" href="#boot">The start check</a></h2>
 <p>
   <code>load()</code> checks each key. If a key is missing or has a bad type, it throws
   <code>TillMissingKeysError</code>. The error lists each problem at one time, with the key, the
@@ -166,7 +166,7 @@ const workers = env.WEB_CONCURRENCY              // number, 2 by default</code><
 TillMissingKeysError: 1 key is missing for production
   STRIPE_SECRET_KEY  secret  string</code></pre>
 
-<h2 id="change">Live changes</h2>
+<h2 id="change"><a class="anchor" href="#change">Live changes</a></h2>
 <pre><code>let stripe = new Stripe(env.STRIPE_SECRET_KEY)
 
 env.on('change', () =&gt; {
@@ -189,7 +189,7 @@ const env = await load(manifest, { watch: { interval: 60_000 } })</code></pre>
   which restarts the process.
 </p>
 
-<h2 id="inject">Public config for Ember</h2>
+<h2 id="inject"><a class="anchor" href="#inject">Public config for Ember</a></h2>
 <p>
   In inject mode, the server fills the public config of the Ember app when it sends
   <code>index.html</code>. <code>injectPublic()</code> fills the empty
@@ -202,6 +202,7 @@ const env = await load(manifest, { watch: { interval: 60_000 } })</code></pre>
 
 app.use(tillPublic(env))                          // res.send of a page with the tag
 app.get('*', sendIndex(env, 'dist/index.html'))   // the index.html of the Ember build</code></pre>
+<div class="overflow-auto">
 <table>
 <thead>
 <tr><th scope="col">Framework</th><th scope="col">Import</th><th scope="col">Use</th></tr>
@@ -214,8 +215,9 @@ app.get('*', sendIndex(env, 'dist/index.html'))   // the index.html of the Ember
 <tr><td>React Router</td><td><code>@till-ts/node/react-router</code></td><td><code>tillPublicJson(env)</code> in the root loader</td></tr>
 </tbody>
 </table>
+</div>
 
-<h2 id="next">Next.js</h2>
+<h2 id="next"><a class="anchor" href="#next">Next.js</a></h2>
 <p>
   <code>@till-ts/next</code> gives the public keys to Next.js as <code>NEXT_PUBLIC_*</code> env
   vars. Next.js puts each <code>NEXT_PUBLIC_*</code> value in the browser bundle, so only public

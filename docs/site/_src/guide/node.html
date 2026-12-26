@@ -122,6 +122,7 @@ const env = await load(manifest, { watch: { interval: 60_000 } })</code></pre>
 
 app.use(tillPublic(env))                          // res.send of a page with the tag
 app.get('*', sendIndex(env, 'dist/index.html'))   // the index.html of the Ember build</code></pre>
+<div class="overflow-auto">
 <table>
 <thead>
 <tr><th scope="col">Framework</th><th scope="col">Import</th><th scope="col">Use</th></tr>
@@ -134,6 +135,7 @@ app.get('*', sendIndex(env, 'dist/index.html'))   // the index.html of the Ember
 <tr><td>React Router</td><td><code>@till-ts/node/react-router</code></td><td><code>tillPublicJson(env)</code> in the root loader</td></tr>
 </tbody>
 </table>
+</div>
 
 <h2 id="next">Next.js</h2>
 <p>

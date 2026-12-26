@@ -7,8 +7,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 
 import {
+  anchorHeadings,
   build,
   GUIDE,
   GUIDE_PAGES,
@@ -376,4 +378,53 @@ test('the Pages workflow uploads docs/site and the knowledge base, with no build
   assert.match(yml, /uses: actions\/upload-pages-artifact@v\d+\n\s+with:\n\s+path: _site\n/)
   assert.match(yml, /uses: actions\/deploy-pages@v\d+/)
   assert.doesNotMatch(yml, /pnpm|npm (ci|install)|run: node scripts\/build-site\.mjs\s*$/m)
+})
+
+test('anchorHeadings makes the text of each h2 and h3 a link to the heading, and keeps the ids', () => {
+  assert.equal(
+    anchorHeadings('<h2 id="install">Install</h2>\n<h3>With <code>npm</code>, for you</h3>'),
+    '<h2 id="install"><a class="anchor" href="#install">Install</a></h2>\n' +
+      '<h3 id="with-npm-for-you"><a class="anchor" href="#with-npm-for-you">With <code>npm</code>, for you</a></h3>',
+  )
+  assert.equal(
+    anchorHeadings('<h3>Why</h3><p id="why">x</p><h3>Why</h3>'),
+    '<h3 id="why-2"><a class="anchor" href="#why-2">Why</a></h3><p id="why">x</p>' +
+      '<h3 id="why-3"><a class="anchor" href="#why-3">Why</a></h3>',
+  )
+  const other = '<h1>Start</h1><h4>Note</h4>'
+  assert.equal(anchorHeadings(other), other)
+})
+
+test('each h2 and h3 of a guide page has an id and a link to it (BRAND.md section 12)', () => {
+  for (const name of GUIDE_PAGES) {
+    const main = /<main[\s\S]*?<\/main>/.exec(read(guidePath(name)))[0]
+    for (const [h] of main.matchAll(/<h[23]\b[\s\S]*?<\/h[23]>/g))
+      assert.match(h, /^<h[23] id="([^"]+)"><a class="anchor" href="#\1">/, `${name}: ${h}`)
+  }
+})
+
+test('site.js puts a copy button on each code block of a guide page (BRAND.md section 12)', () => {
+  const element = () => ({
+    children: [],
+    append(child) {
+      this.children.push(child)
+    },
+  })
+  const pres = [element(), element()]
+  let ready
+  const document = {
+    addEventListener: (type, fn) => type === 'DOMContentLoaded' && (ready = fn),
+    querySelectorAll: selector => (selector === '.doc pre' ? pres : []),
+    createElement: tag => ({ ...element(), tag, addEventListener() {} }),
+  }
+  runInNewContext(read('site.js'), { document })
+  ready()
+  for (const pre of pres) {
+    assert.equal(pre.children.length, 1)
+    const [button] = pre.children
+    assert.equal(button.tag, 'button')
+    assert.equal(button.type, 'button')
+    assert.equal(button.className, 'copy')
+    assert.equal(button.textContent, 'Copy')
+  }
 })

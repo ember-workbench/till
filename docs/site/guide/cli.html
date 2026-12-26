@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -90,7 +90,7 @@
   for each platform that the gem and the wheel carry.
 </p>
 
-<h2 id="summary">The commands</h2>
+<h2 id="summary"><a class="anchor" href="#summary">The commands</a></h2>
 <div class="overflow-auto">
 <table>
 <thead>
@@ -111,7 +111,7 @@
 </table>
 </div>
 
-<h2 id="common">Common rules</h2>
+<h2 id="common"><a class="anchor" href="#common">Common rules</a></h2>
 <ul>
   <li>
     <code>-e ENV</code> or <code>--env ENV</code> selects the environment. Without it, Till uses
@@ -125,7 +125,7 @@
   <li>Till sends no telemetry.</li>
 </ul>
 
-<h2 id="init"><code>till init</code></h2>
+<h2 id="init"><a class="anchor" href="#init"><code>till init</code></a></h2>
 <pre><code>till init [--from .env]</code></pre>
 <p>
   Writes <code>till.yml</code>. With <code>--from</code>, it reads the names in a
@@ -133,7 +133,7 @@
   each kind before you commit the file.
 </p>
 
-<h2 id="run"><code>till run</code></h2>
+<h2 id="run"><a class="anchor" href="#run"><code>till run</code></a></h2>
 <pre><code>till run [-e ENV] [--redact] [--watch] [--on-change CMD] -- CMD</code></pre>
 <p>
   Reads the values of the environment, checks their types, and starts <code>CMD</code> with the
@@ -153,7 +153,7 @@
 </table>
 </div>
 
-<h2 id="check"><code>till check</code></h2>
+<h2 id="check"><a class="anchor" href="#check"><code>till check</code></a></h2>
 <pre><code>till check [-e ENV | --all] [--refs-only]</code></pre>
 <p>
   Reads each value of the environment and checks its type. It exits with 1 when a key is
@@ -183,14 +183,14 @@ till 0.1.0 · environment production
 4 of 5 keys pass. 1 problem. No value was printed.
 exit 1</code></pre>
 
-<h2 id="status"><code>till status</code></h2>
+<h2 id="status"><a class="anchor" href="#status"><code>till status</code></a></h2>
 <pre><code>till status</code></pre>
 <p>
   Shows the state of each key in each environment: the store, the version and the date. It reads
   the metadata of the stores, never the values.
 </p>
 
-<h2 id="get"><code>till get</code></h2>
+<h2 id="get"><a class="anchor" href="#get"><code>till get</code></a></h2>
 <pre><code>till get KEY [-e ENV] [--reveal]</code></pre>
 <p>
   Shows the kind, the source and the version of one key. <code>--reveal</code> also shows the
@@ -198,7 +198,7 @@ exit 1</code></pre>
   <code>local: true</code>.
 </p>
 
-<h2 id="gen"><code>till gen</code></h2>
+<h2 id="gen"><a class="anchor" href="#gen"><code>till gen</code></a></h2>
 <pre><code>till gen [--check]</code></pre>
 <p>
   Writes a typed module for each language in the <code>gen</code> section of
@@ -207,16 +207,16 @@ exit 1</code></pre>
   <a href="manifest.html#gen">Generated code</a>.
 </p>
 
-<h2 id="scan"><code>till scan</code></h2>
+<h2 id="scan"><a class="anchor" href="#scan"><code>till scan</code></a></h2>
 <pre><code>till scan [-e ENV] DIR</code></pre>
 <p>
-  Reads the <code>secret</code> values of the environment, then looks for each value of 8
+  Reads the <code>secret</code> values of the environment. Then it looks for each value of 8
   characters or more in each file of <code>DIR</code>: as text, URL-encoded and in base64. A find
   names the key and the file, never the value. It exits with 1 on a find. See
   <a href="ember.html#guard-scan">Guard 3</a>.
 </p>
 
-<h2 id="sync"><code>till sync</code></h2>
+<h2 id="sync"><a class="anchor" href="#sync"><code>till sync</code></a></h2>
 <pre><code>till sync TARGET [-e ENV] [--plan] [--prune]</code></pre>
 <p>
   Pushes the values of the environment to a target in <code>till.yml</code>. It compares
@@ -235,14 +235,14 @@ exit 1</code></pre>
 </div>
 <p>See <a href="sync.html">Sync</a>.</p>
 
-<h2 id="doctor"><code>till doctor</code></h2>
+<h2 id="doctor"><a class="anchor" href="#doctor"><code>till doctor</code></a></h2>
 <pre><code>till doctor</code></pre>
 <p>
   Checks the sign-in and the access of each store that <code>till.yml</code> uses. It warns when
   production uses a long-lived token, for example a 1Password service account token.
 </p>
 
-<h2 id="watch"><code>till watch</code></h2>
+<h2 id="watch"><a class="anchor" href="#watch"><code>till watch</code></a></h2>
 <pre><code>till watch [-e ENV]</code></pre>
 <p>
   The watcher of live updates. It checks the version of each key at the interval of the

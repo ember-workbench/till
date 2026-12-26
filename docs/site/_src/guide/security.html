@@ -6,8 +6,8 @@ description: What Till does with a value: no value at rest, no value on disk or 
 <p class="eyebrow">Reference</p>
 <h1>Security model</h1>
 <p class="lead">
-  Till keeps no value. This page tells what Till does with a value when it reads one, where a
-  value can still leak, and what to do about it.
+  Till keeps no value. When Till reads a value, it keeps the value in memory only. A value can
+  still leak in some places. For each place, read what to do.
 </p>
 <ul class="jump">
   <li><a href="#rest">No value at rest</a></li>

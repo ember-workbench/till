@@ -1,4 +1,5 @@
-// Till site: the tabs. With no script, each panel shows below the others.
+// Till site: the tabs, and the copy buttons of the guide. With no script, each panel shows below
+// the others.
 // The arrow keys, Home and End move between the tabs, as the ARIA tabs pattern says.
 ;(function () {
   function tabs(box) {
@@ -31,7 +32,25 @@
     select(box.querySelector('[role="tab"][aria-selected="true"]') || buttons[0])
   }
 
+  // A copy button on each code block of a guide page (BRAND.md section 12).
+  function copyButton(pre) {
+    var button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'copy'
+    button.textContent = 'Copy'
+    button.addEventListener('click', function () {
+      navigator.clipboard.writeText(pre.querySelector('code').textContent).then(function () {
+        button.textContent = 'Copied'
+        setTimeout(function () {
+          button.textContent = 'Copy'
+        }, 1500)
+      })
+    })
+    pre.append(button)
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     Array.prototype.forEach.call(document.querySelectorAll('[data-tabs]'), tabs)
+    Array.prototype.forEach.call(document.querySelectorAll('.doc pre'), copyButton)
   })
 })()

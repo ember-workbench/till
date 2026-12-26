@@ -16,3 +16,6 @@ writes to a store; only `public` keys reach the browser or Dovetail. Each change
 the rule it touches.
 
 Write the docs, the site and the messages in ASD-STE100 (Simplified Technical English).
+
+Before a change to the site or the guide, read https://ember-workbench.dev/BRAND.md. It gives the
+type, the code colours, the copy rules and the checks of each Workbench site.

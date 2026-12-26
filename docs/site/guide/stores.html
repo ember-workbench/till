@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -100,7 +100,7 @@
   <li><a href="#identity">Identities for machines</a></li>
 </ul>
 
-<h2 id="read">How Till reads</h2>
+<h2 id="read"><a class="anchor" href="#read">How Till reads</a></h2>
 <div class="overflow-auto">
 <table>
 <thead>
@@ -119,9 +119,10 @@
 <ul>
   <li>
     Till puts the references in groups, one group for each store. It reads each group in one
-    batch where the store permits it: one <code>BatchGetSecretValue</code> call for Secrets
-    Manager, one <code>GetParameters</code> call for SSM, one <code>op item get</code> for each
-    1Password item, and one read for each Vault path.
+    batch where the store permits it. For Secrets Manager, that is one
+    <code>BatchGetSecretValue</code> call. For SSM, it is one <code>GetParameters</code> call.
+    For 1Password, it is one <code>op item get</code> for each item. For Vault, it is one read
+    for each path.
   </li>
   <li>Many <code>#json-key</code> references to one AWS secret are one read.</li>
   <li>Till reads the stores at the same time, with a time limit of 10 seconds.</li>
@@ -138,7 +139,7 @@
 </ul>
 <p><code>till doctor</code> checks the sign-in and the access of each store that <code>till.yml</code> uses.</p>
 
-<h2 id="op">1Password</h2>
+<h2 id="op"><a class="anchor" href="#op">1Password</a></h2>
 <div class="overflow-auto">
 <table>
 <tbody>
@@ -159,7 +160,7 @@
   must read each <code>op://</code> item. For production secrets, use a cloud store.
 </p>
 
-<h2 id="aws-sm">AWS Secrets Manager</h2>
+<h2 id="aws-sm"><a class="anchor" href="#aws-sm">AWS Secrets Manager</a></h2>
 <div class="overflow-auto">
 <table>
 <tbody>
@@ -187,7 +188,7 @@
   </li>
 </ul>
 
-<h2 id="aws-ssm">AWS SSM Parameter Store</h2>
+<h2 id="aws-ssm"><a class="anchor" href="#aws-ssm">AWS SSM Parameter Store</a></h2>
 <div class="overflow-auto">
 <table>
 <tbody>
@@ -207,7 +208,7 @@
   start with SSM.
 </p>
 
-<h2 id="vault">HashiCorp Vault and OpenBao</h2>
+<h2 id="vault"><a class="anchor" href="#vault">HashiCorp Vault and OpenBao</a></h2>
 <div class="overflow-auto">
 <table>
 <tbody>
@@ -224,7 +225,7 @@
   production: vault://secret/acme/production#stripe_secret_key</code></pre>
 <p>Till reads each Vault path one time, also when many keys point to it.</p>
 
-<h2 id="gcp">GCP Secret Manager</h2>
+<h2 id="gcp"><a class="anchor" href="#gcp">GCP Secret Manager</a></h2>
 <div class="overflow-auto">
 <table>
 <tbody>
@@ -240,7 +241,7 @@
   kind: secret
   production: gcp-sm://acme-prod/stripe-secret-key</code></pre>
 
-<h2 id="azure">Azure Key Vault</h2>
+<h2 id="azure"><a class="anchor" href="#azure">Azure Key Vault</a></h2>
 <div class="overflow-auto">
 <table>
 <tbody>
@@ -257,7 +258,7 @@
   production: azure-kv://acme-prod/stripe-secret-key</code></pre>
 <p>With no version, Till reads the current version.</p>
 
-<h2 id="identity">Identities for machines</h2>
+<h2 id="identity"><a class="anchor" href="#identity">Identities for machines</a></h2>
 <p>A host needs an identity before it can read a store. Do these steps for each host:</p>
 <ol>
   <li>

@@ -130,7 +130,7 @@ exit 1</code></pre>
 <h2 id="scan"><code>till scan</code></h2>
 <pre><code>till scan [-e ENV] DIR</code></pre>
 <p>
-  Reads the <code>secret</code> values of the environment, then looks for each value of 8
+  Reads the <code>secret</code> values of the environment. Then it looks for each value of 8
   characters or more in each file of <code>DIR</code>: as text, URL-encoded and in base64. A find
   names the key and the file, never the value. It exits with 1 on a find. See
   <a href="ember.html#guard-scan">Guard 3</a>.

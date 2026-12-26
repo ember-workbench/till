@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -99,7 +99,7 @@
   <li><a href="#tests">Tests</a></li>
 </ul>
 
-<h2 id="why">Why</h2>
+<h2 id="why"><a class="anchor" href="#why">Why</a></h2>
 <p>
   Ember CLI writes <code>config/environment.js</code> into a <code>&lt;meta&gt;</code> tag of
   <code>index.html</code>, so each value in it is public. A secret in that file is in each browser
@@ -107,7 +107,7 @@
   checks the meta tag.
 </p>
 
-<h2 id="install">Install</h2>
+<h2 id="install"><a class="anchor" href="#install">Install</a></h2>
 <pre><code>pnpm add @till-ts/ember
 pnpm add -D @till-ts/vite @till-ts/cli</code></pre>
 <p>
@@ -126,7 +126,7 @@ export default defineConfig({
   this module: in its types and in its data.
 </p>
 
-<h2 id="read">Read a key</h2>
+<h2 id="read"><a class="anchor" href="#read">Read a key</a></h2>
 <p>The app defines the <code>till</code> service with the module that <code>till gen</code> writes:</p>
 <p class="file">app/services/till.ts</p>
 <pre><code>import config from 'virtual:till/public'
@@ -155,7 +155,7 @@ export default class TillService extends tillService(manifest, config) {}</code>
   <code>till.yml</code>, with their types. An <code>enum</code> key is a Real Enums instance.
 </p>
 
-<h2 id="modes">Bake or inject</h2>
+<h2 id="modes"><a class="anchor" href="#modes">Bake or inject</a></h2>
 <p>Each app chooses one mode.</p>
 <div class="overflow-auto">
 <table>
@@ -195,10 +195,10 @@ export default class TillService extends tillService(manifest, config) {}</code>
   close the tag. A key with no value is not in the object.
 </p>
 
-<h2 id="guards">The three guards</h2>
+<h2 id="guards"><a class="anchor" href="#guards">The three guards</a></h2>
 <p>Each guard stops a secret on a different path into the bundle.</p>
 
-<h3 id="guard-type">Guard 1: the type</h3>
+<h3 id="guard-type"><a class="anchor" href="#guard-type">Guard 1: the type</a></h3>
 <p>
   <code>TillPublic</code> has no <code>secret</code> key and no <code>server</code> key. So
   <code>ember-tsc</code> fails on a read of one.
@@ -206,7 +206,7 @@ export default class TillService extends tillService(manifest, config) {}</code>
 <pre><code>app/components/checkout-form.gts:5:24 - error TS2339:
   Property 'STRIPE_SECRET_KEY' does not exist on type 'TillPublic'.</code></pre>
 
-<h3 id="guard-plugin">Guard 2: the Vite plugin</h3>
+<h3 id="guard-plugin"><a class="anchor" href="#guard-plugin">Guard 2: the Vite plugin</a></h3>
 <p>
   The plugin fails the build on <code>import.meta.env.X</code> or <code>process.env.X</code> when
   <code>X</code> is not a public key.
@@ -217,7 +217,7 @@ export default class TillService extends tillService(manifest, config) {}</code>
   Browser code can read only public keys.
 ✗ Build failed</code></pre>
 
-<h3 id="guard-scan">Guard 3: the scan</h3>
+<h3 id="guard-scan"><a class="anchor" href="#guard-scan">Guard 3: the scan</a></h3>
 <p>
   After the build, <code>till scan</code> looks for each <code>secret</code> value of 8
   characters or more in each file of the output. It looks for the value as text, URL-encoded and
@@ -234,14 +234,14 @@ export default class TillService extends tillService(manifest, config) {}</code>
 <pre><code>till run -e production -- ember build
 till scan -e production dist/</code></pre>
 
-<h3 id="not-covered">What the guards do not cover</h3>
+<h3 id="not-covered"><a class="anchor" href="#not-covered">What the guards do not cover</a></h3>
 <p>
   The guards check the code and the build output. They do not see a secret that the server puts
   in an API response, or in a page that the server renders. Keep secrets out of those paths in
   the server code.
 </p>
 
-<h2 id="live">Live updates</h2>
+<h2 id="live"><a class="anchor" href="#live">Live updates</a></h2>
 <p>
   With live updates, <code>this.till.public</code> changes with no reload. The watcher publishes a
   <code>till-config</code> document through Dovetail, and the <code>till</code> service reads it
@@ -250,7 +250,7 @@ till scan -e production dist/</code></pre>
   <code>enum</code> value. See <a href="live-updates.html">Live updates</a>.
 </p>
 
-<h2 id="tests">Tests</h2>
+<h2 id="tests"><a class="anchor" href="#tests">Tests</a></h2>
 <p>
   <code>@till-ts/ember/test-support</code> has two helpers that set the public values of a test.
   They take the owner of the test, so they work with Harnessed and with ember-qunit.

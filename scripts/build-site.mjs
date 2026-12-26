@@ -25,7 +25,9 @@ import { renderFooter } from './workbench-footer/footer.mjs'
 export const ORIGIN = 'https://ember-workbench.dev/till/'
 const GITHUB = 'https://github.com/joegaudet/till'
 const PICO = 'https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css'
-const FONTS = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap'
+// BRAND.md section 10: Inter for text and JetBrains Mono for code, and no other family.
+const FONTS =
+  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap'
 
 // The guide, in reading order. A group is one heading of the side menu.
 export const GUIDE = [
@@ -136,6 +138,32 @@ function expand(body, file) {
     if (!DIRECTIVES[name]) throw new Error(`${file}: unknown directive ${all}`)
     return DIRECTIVES[name]()
   })
+}
+
+/**
+ * Each h2 and h3 of a guide page gets an id and a link to itself (BRAND.md section 12). The link
+ * holds the heading text, so the search index and a screen reader get the text with no "#".
+ */
+export function anchorHeadings(html) {
+  const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]))
+  const unique = base => {
+    let id = base
+    for (let n = 2; ids.has(id); n++) id = `${base}-${n}`
+    ids.add(id)
+    return id
+  }
+  return html.replace(
+    /<h([23])((?: id="([^"]+)")?)>([\s\S]*?)<\/h\1>/g,
+    (all, level, attr, id, text) => {
+      const slug = text
+        .replace(/<[^>]+>/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+      id ??= unique(slug || 'section')
+      return `<h${level} id="${id}"><a class="anchor" href="#${id}">${text}</a></h${level}>`
+    },
+  )
 }
 
 /** A source: one comment with `key: value` lines, then the HTML of the page. */
@@ -296,7 +324,7 @@ ${nav('../', true)}
 ${guideMenu(pages, name)}
       </aside>
       <main id="main" class="doc">
-${expand(page.body, `_src/guide/${name}.html`).trim()}
+${anchorHeadings(expand(page.body, `_src/guide/${name}.html`).trim())}
 ${pager(pages, name)}
       </main>
     </div>

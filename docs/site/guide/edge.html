@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -96,7 +96,7 @@
   <li><a href="#live">Live updates</a></li>
 </ul>
 
-<h2 id="values">How the values get there</h2>
+<h2 id="values"><a class="anchor" href="#values">How the values get there</a></h2>
 <p>
   Edge code starts in an isolate, with no <code>till run</code> in front of it. So the platform
   must hold the values. <code>till sync</code> puts them in the secrets and the env vars of the
@@ -116,7 +116,7 @@ till sync cloudflare-api -e production</code></pre>
   its env vars in the settings of Deno Deploy. See <a href="sync.html">Sync</a>.
 </p>
 
-<h2 id="read">Read a key</h2>
+<h2 id="read"><a class="anchor" href="#read">Read a key</a></h2>
 <p class="file">src/worker.ts</p>
 <pre><code>import { tillEnv } from '@till-ts/edge'
 import { manifest } from './till.gen.ts'
@@ -139,7 +139,7 @@ TillMissingKeysError: 1 key is missing in bindings
   STRIPE_SECRET_KEY  secret  string
 Run `till sync cloudflare-api -e production`.</code></pre>
 
-<h2 id="inject">Public config for Ember</h2>
+<h2 id="inject"><a class="anchor" href="#inject">Public config for Ember</a></h2>
 <p>
   A Worker that serves the <code>index.html</code> of an Ember app can fill the public config at
   serve time. <code>@till-ts/edge</code> fills the empty
@@ -147,7 +147,7 @@ Run `till sync cloudflare-api -e production`.</code></pre>
   <code>HTMLRewriter</code>, with the public keys only. See <a href="ember.html#modes">Ember</a>.
 </p>
 
-<h2 id="live">Live updates</h2>
+<h2 id="live"><a class="anchor" href="#live">Live updates</a></h2>
 <p>
   An isolate gets no notice. Add the target to <code>sync_on_change</code> in the
   <code>live</code> section. When a value changes in a store, the watcher runs

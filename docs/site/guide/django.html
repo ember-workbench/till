@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -99,7 +99,7 @@
   <li><a href="#live">Live updates</a></li>
 </ul>
 
-<h2 id="install">Install</h2>
+<h2 id="install"><a class="anchor" href="#install">Install</a></h2>
 <pre><code>pip install till-core till-django</code></pre>
 <p>
   The import name of <code>till-core</code> is <code>till</code>. The name <code>till</code> on
@@ -109,7 +109,7 @@
 </p>
 <p>Requirements: Python 3.11 or later, and Django 4.2 LTS or later.</p>
 
-<h2 id="gen">The module</h2>
+<h2 id="gen"><a class="anchor" href="#gen">The module</a></h2>
 <p>Add the path of the Python module to <code>till.yml</code>, then run <code>till gen</code>.</p>
 <pre><code>gen:
   python: acme/till_gen.py</code></pre>
@@ -136,7 +136,7 @@ env = Env()</code></pre>
   file, and run <code>till gen --check</code> in CI.
 </p>
 
-<h2 id="read">Read a key</h2>
+<h2 id="read"><a class="anchor" href="#read">Read a key</a></h2>
 <p class="file">acme/settings.py</p>
 <pre><code>from acme.till_gen import env
 
@@ -152,7 +152,7 @@ WEB_CONCURRENCY = env.web_concurrency  # int, 2 by default</code></pre>
   key, gives it the type of the key, and uses the default when the env var is not set.
 </p>
 
-<h2 id="boot">The start check</h2>
+<h2 id="boot"><a class="anchor" href="#boot">The start check</a></h2>
 <p>
   <code>till_django</code> checks each key in <code>AppConfig.ready()</code>. If a key is missing
   or has a bad type, Django stops with <code>ImproperlyConfigured</code>. The error lists each
@@ -167,7 +167,7 @@ Run `till check -e production`.</code></pre>
   skip the check. Set <code>TILL_SKIP_CHECK=1</code> for that command only.
 </p>
 
-<h2 id="start">Start the app</h2>
+<h2 id="start"><a class="anchor" href="#start">Start the app</a></h2>
 <pre><code>till run -e production -- gunicorn acme.wsgi</code></pre>
 <p>
   On a platform that cannot read a store, <code>till sync</code> puts the values in the env of
@@ -175,7 +175,7 @@ Run `till check -e production`.</code></pre>
   <a href="sync.html">Sync</a>.
 </p>
 
-<h2 id="inject">Public config for Ember</h2>
+<h2 id="inject"><a class="anchor" href="#inject">Public config for Ember</a></h2>
 <p>
   In inject mode, the server fills the public config of the Ember app when it sends
   <code>index.html</code>. In the template that serves the Ember app, load the template tags of
@@ -187,7 +187,7 @@ Run `till check -e production`.</code></pre>
   public keys only. See <a href="ember.html#modes">Ember</a>.
 </p>
 
-<h2 id="live">Live updates</h2>
+<h2 id="live"><a class="anchor" href="#live">Live updates</a></h2>
 <p>
   Dovetail has no Django server. So a Django app gets live updates through a hosted store feed:
   Supabase Realtime first, and Neon Realtime when its Dovetail adapter is stable (ADR-0003).

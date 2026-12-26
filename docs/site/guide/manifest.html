@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -101,7 +101,7 @@
   <li><a href="#errors">Errors</a></li>
 </ul>
 
-<h2 id="top">The top level</h2>
+<h2 id="top"><a class="anchor" href="#top">The top level</a></h2>
 <div class="overflow-auto">
 <table>
 <thead>
@@ -119,7 +119,7 @@
 </div>
 <p>Any other field at the top level is an error.</p>
 
-<h2 id="environments">Environments</h2>
+<h2 id="environments"><a class="anchor" href="#environments">Environments</a></h2>
 <pre><code>environments:
   development: { local: true }
   staging: {}
@@ -149,7 +149,7 @@
   <li>the first environment with <code>local: true</code>, in the order of <code>till.yml</code>.</li>
 </ol>
 
-<h2 id="keys">Keys</h2>
+<h2 id="keys"><a class="anchor" href="#keys">Keys</a></h2>
 <pre><code>keys:
   CHECKOUT_MODE:
     kind: public
@@ -194,7 +194,7 @@
   value.
 </p>
 
-<h2 id="kinds">Kinds</h2>
+<h2 id="kinds"><a class="anchor" href="#kinds">Kinds</a></h2>
 <div class="overflow-auto">
 <table>
 <thead>
@@ -208,7 +208,7 @@
 </table>
 </div>
 
-<h2 id="types">Types</h2>
+<h2 id="types"><a class="anchor" href="#types">Types</a></h2>
 <p>
   A value from a store, an env var or a literal is a string. Till changes the string into the
   type of the key. For each type except <code>string</code> and <code>json</code>, Till first
@@ -235,7 +235,7 @@
   <code>WEB_CONCURRENCY: the value is not an integer</code>.
 </p>
 
-<h2 id="values">References and literals</h2>
+<h2 id="values"><a class="anchor" href="#values">References and literals</a></h2>
 <p>
   A value is a reference if it starts with one of the six schemes. Any other string is a
   literal. A YAML number or boolean is a literal too: <code>8</code> is the literal
@@ -269,7 +269,7 @@
 </ul>
 <p>The <a href="stores.html">Stores</a> page tells the rules and the identity of each store.</p>
 
-<h2 id="gen">Generated code</h2>
+<h2 id="gen"><a class="anchor" href="#gen">Generated code</a></h2>
 <pre><code>gen:
   ts: app/till.gen.ts
   ruby: config/till.rb
@@ -285,7 +285,7 @@
   <a href="django.html">Django</a> and <a href="node.html">Node</a>.
 </p>
 
-<h2 id="errors">Errors</h2>
+<h2 id="errors"><a class="anchor" href="#errors">Errors</a></h2>
 <p>An error of the manifest has a code. <code>till check</code> shows the code and the key.</p>
 <div class="overflow-auto">
 <table>

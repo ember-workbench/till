@@ -25,9 +25,10 @@ description: The six stores that Till reads: the reference form of each, the ide
 <ul>
   <li>
     Till puts the references in groups, one group for each store. It reads each group in one
-    batch where the store permits it: one <code>BatchGetSecretValue</code> call for Secrets
-    Manager, one <code>GetParameters</code> call for SSM, one <code>op item get</code> for each
-    1Password item, and one read for each Vault path.
+    batch where the store permits it. For Secrets Manager, that is one
+    <code>BatchGetSecretValue</code> call. For SSM, it is one <code>GetParameters</code> call.
+    For 1Password, it is one <code>op item get</code> for each item. For Vault, it is one read
+    for each path.
   </li>
   <li>Many <code>#json-key</code> references to one AWS secret are one read.</li>
   <li>Till reads the stores at the same time, with a time limit of 10 seconds.</li>

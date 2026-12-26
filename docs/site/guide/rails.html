@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -99,7 +99,7 @@
   <li><a href="#live">Live updates</a></li>
 </ul>
 
-<h2 id="install">Install</h2>
+<h2 id="install"><a class="anchor" href="#install">Install</a></h2>
 <pre><code>bundle add till till-rails</code></pre>
 <p>
   The gem <code>till</code> carries the <code>till</code> binary, so the image of the app needs
@@ -108,7 +108,7 @@
 </p>
 <p>Requirements: Ruby 3.3 or later, and Rails 7.1 or later.</p>
 
-<h2 id="gen">The module</h2>
+<h2 id="gen"><a class="anchor" href="#gen">The module</a></h2>
 <p>Add the path of the Ruby module to <code>till.yml</code>, then run <code>till gen</code>.</p>
 <pre><code>gen:
   ruby: config/till.rb</code></pre>
@@ -128,7 +128,7 @@ end</code></pre>
   than <code>till.yml</code>.
 </p>
 
-<h2 id="read">Read a key</h2>
+<h2 id="read"><a class="anchor" href="#read">Read a key</a></h2>
 <pre><code>Stripe.api_key = Till.env.stripe_secret_key   # String
 Till.env.web_concurrency                      # Integer, 2 by default
 Till.env.checkout_mode                        # "hosted" or "embedded"</code></pre>
@@ -138,7 +138,7 @@ Till.env.checkout_mode                        # "hosted" or "embedded"</code></p
   var that is set to the empty string is set.
 </p>
 
-<h2 id="boot">The boot check</h2>
+<h2 id="boot"><a class="anchor" href="#boot">The boot check</a></h2>
 <p>
   A Railtie of <code>till-rails</code> checks each key at boot. If a key is missing, the boot
   stops with <code>Till::MissingKeys</code>. If a value does not have the type of its key, the
@@ -156,7 +156,7 @@ Exited with status 1</code></pre>
   skip the check. Set <code>TILL_SKIP_CHECK=1</code> for that command only.
 </p>
 
-<h2 id="start">Start the app</h2>
+<h2 id="start"><a class="anchor" href="#start">Start the app</a></h2>
 <p>When the host can read the stores, put <code>till run --</code> in front of each start command.</p>
 <pre><code>till run -- bin/dev
 till run -e production -- bundle exec puma -C config/puma.rb</code></pre>
@@ -166,7 +166,7 @@ till run -e production -- bundle exec puma -C config/puma.rb</code></pre>
   <code>till run</code>, and the boot check still runs. See <a href="sync.html">Sync</a>.
 </p>
 
-<h2 id="inject">Public config for Ember</h2>
+<h2 id="inject"><a class="anchor" href="#inject">Public config for Ember</a></h2>
 <p>
   In inject mode, the server fills the public config of the Ember app when it sends
   <code>index.html</code>. Put the helper in the view that serves the Ember app.
@@ -177,7 +177,7 @@ till run -e production -- bundle exec puma -C config/puma.rb</code></pre>
   the public keys only. See <a href="ember.html#modes">Ember</a>.
 </p>
 
-<h2 id="live">Live updates</h2>
+<h2 id="live"><a class="anchor" href="#live">Live updates</a></h2>
 <pre><code>till run --watch -e production -- bundle exec puma -C config/puma.rb</code></pre>
 <p>
   With <code>--watch</code>, the wrapper gets a notice when a key changes in a store. It reads

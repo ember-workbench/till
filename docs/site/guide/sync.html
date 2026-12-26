@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -98,7 +98,7 @@
   <li><a href="#stop">Stop a sync</a></li>
 </ul>
 
-<h2 id="when">When to sync</h2>
+<h2 id="when"><a class="anchor" href="#when">When to sync</a></h2>
 <ul>
   <li>
     A host on AWS, GCP or Azure reads the stores at start with its own identity. It needs no
@@ -111,7 +111,7 @@
   <li>A host that must start during an outage of a store also gets its values by sync.</li>
 </ul>
 
-<h2 id="targets">Targets</h2>
+<h2 id="targets"><a class="anchor" href="#targets">Targets</a></h2>
 <p class="file">till.yml</p>
 <pre><code>targets:
   vercel-web:
@@ -158,7 +158,7 @@
 </table>
 </div>
 
-<h2 id="plan">Read the plan</h2>
+<h2 id="plan"><a class="anchor" href="#plan">Read the plan</a></h2>
 <pre><code>$ till sync vercel-web -e production --plan
 till sync vercel-web · production → production · plan only
   +  SENTRY_DSN              public  new
@@ -171,7 +171,7 @@ till sync vercel-web · production → production · plan only
   (<code>=</code>). It writes nothing and shows no value.
 </p>
 
-<h2 id="apply">Apply the plan</h2>
+<h2 id="apply"><a class="anchor" href="#apply">Apply the plan</a></h2>
 <pre><code>$ till sync vercel-web -e production
 till sync vercel-web · production → production
   +  SENTRY_DSN              public  new
@@ -188,7 +188,7 @@ Vercel reads new values at the next deploy.</code></pre>
   <code>till.yml</code> no longer sends. Sync never removes a variable that it did not write.
 </p>
 
-<h2 id="record">The TILL_SYNC record</h2>
+<h2 id="record"><a class="anchor" href="#record">The TILL_SYNC record</a></h2>
 <p>
   Some platforms cannot give a value back. For example, GitHub secrets are write-only. So Till
   compares versions, never values. It keeps the version of each key that it wrote in the variable
@@ -201,7 +201,7 @@ Vercel reads new values at the next deploy.</code></pre>
   If the marker is there, the target is in sync. If not, sync writes all keys.
 </p>
 
-<h2 id="stop">Stop a sync</h2>
+<h2 id="stop"><a class="anchor" href="#stop">Stop a sync</a></h2>
 <p>
   Stop the sync. The values that it wrote stay on the platform, so the apps continue to start.
   If necessary, remove <code>TILL_SYNC</code> by hand.

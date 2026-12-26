@@ -21,7 +21,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" />
     <link rel="stylesheet" href="../site.css" />
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="../workbench-footer.css" />
@@ -99,7 +99,7 @@
   <li><a href="#move">Move from .env files</a></li>
 </ul>
 
-<h2 id="what">What Till does</h2>
+<h2 id="what"><a class="anchor" href="#what">What Till does</a></h2>
 <p>
   <code>till.yml</code> lists each key that the app needs. For each environment, a key has a
   reference to a store, a literal value or a default. Till reads the values when a process
@@ -107,12 +107,13 @@
   value.
 </p>
 <p>
-  The values stay in the stores that your team uses: 1Password, AWS Secrets Manager, AWS SSM
-  Parameter Store, HashiCorp Vault, OpenBao, GCP Secret Manager or Azure Key Vault. The stores
+  The values stay in the stores that your team uses. Till reads from seven stores: 1Password, AWS
+  Secrets Manager, AWS SSM Parameter Store, HashiCorp Vault, OpenBao, GCP Secret Manager and
+  Azure Key Vault. The stores
   keep the encryption, the access lists, the audit logs and the rotation.
 </p>
 
-<h2 id="requirements">Requirements</h2>
+<h2 id="requirements"><a class="anchor" href="#requirements">Requirements</a></h2>
 <div class="overflow-auto">
 <table>
 <thead>
@@ -131,7 +132,7 @@
   sufficient.
 </p>
 
-<h2 id="install">Install</h2>
+<h2 id="install"><a class="anchor" href="#install">Install</a></h2>
 <div class="callout">
   <p>
     Till is not released. The packages on this page are not on npm, RubyGems or PyPI yet, so
@@ -143,19 +144,19 @@
   <code>till</code> and the Python package <code>till-core</code> carry this binary, so a Rails
   or Django app needs no Node.
 </p>
-<h3>Node and Ember</h3>
+<h3 id="node-and-ember"><a class="anchor" href="#node-and-ember">Node and Ember</a></h3>
 <pre><code>pnpm add -D @till-ts/cli @till-ts/1password @till-ts/aws</code></pre>
 <p>
   Each store is an optional package. Install only the stores that the app uses. The other
   stores are <code>@till-ts/vault</code>, <code>@till-ts/gcp</code> and
   <code>@till-ts/azure</code>.
 </p>
-<h3>Rails</h3>
+<h3 id="rails"><a class="anchor" href="#rails">Rails</a></h3>
 <pre><code>bundle add till till-rails</code></pre>
-<h3>Django</h3>
+<h3 id="django"><a class="anchor" href="#django">Django</a></h3>
 <pre><code>pip install till-core till-django</code></pre>
 
-<h2 id="init">Write till.yml</h2>
+<h2 id="init"><a class="anchor" href="#init">Write till.yml</a></h2>
 <p>If the app has a <code>.env</code> file, start from it.</p>
 <pre><code>till init --from .env</code></pre>
 <p>
@@ -204,7 +205,7 @@ keys:
   tells each field.
 </p>
 
-<h2 id="run">Start the app</h2>
+<h2 id="run"><a class="anchor" href="#run">Start the app</a></h2>
 <pre><code>till run -- bin/dev</code></pre>
 <p>
   <code>till run</code> reads the values of the environment and checks their types. Then it
@@ -229,7 +230,7 @@ Start bin/dev with 3 env vars. No file written.</code></pre>
 </ol>
 <p>If none of these gives an environment, the command stops with the error <code>no environment</code>.</p>
 
-<h2 id="check">Check before a deploy</h2>
+<h2 id="check"><a class="anchor" href="#check">Check before a deploy</a></h2>
 <pre><code>till check -e production</code></pre>
 <p>
   <code>till check</code> reads each value of the environment and checks its type. It exits with
@@ -244,7 +245,7 @@ Start bin/dev with 3 env vars. No file written.</code></pre>
   </li>
 </ul>
 
-<h2 id="move">Move from .env files</h2>
+<h2 id="move"><a class="anchor" href="#move">Move from .env files</a></h2>
 <p>Do these steps in this order. Steps 1 to 3 have a rollback.</p>
 <ol>
   <li>Run <code>till init --from .env</code>. Examine the kind of each key.</li>
@@ -267,7 +268,7 @@ Start bin/dev with 3 env vars. No file written.</code></pre>
   stay in the stores.
 </p>
 
-<h2 id="next">Next steps</h2>
+<h2 id="next"><a class="anchor" href="#next">Next steps</a></h2>
 <ul>
   <li><a href="manifest.html">The manifest</a>: kinds, types, environments and references.</li>
   <li><a href="stores.html">Stores</a>: the identity that Till uses for each store.</li>
