@@ -2,7 +2,7 @@
 
 RSpec.describe Till do
   it "has the version of the gem" do
-    expect(Till::VERSION).to eq("0.1.0")
+    expect(Till::VERSION).to eq("0.2.1")
   end
 
   it "follows the version of spec/VERSION" do

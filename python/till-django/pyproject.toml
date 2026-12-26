@@ -1,13 +1,13 @@
 [project]
 name = "till-django"
-version = "0.1.0"
+version = "0.2.1"
 description = "Till for Django: the boot check of the typed env, the browser config tag and the live update tables."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Joe Gaudet", email = "joe@joegaudet.com" }]
 requires-python = ">=3.11"
-dependencies = ["till-core==0.1.0", "django>=4.2"]
+dependencies = ["till-core==0.2.1", "django>=4.2"]
 classifiers = ["Framework :: Django", "Typing :: Typed"]
 
 [project.urls]
