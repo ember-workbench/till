@@ -25,7 +25,7 @@ test('the index has each published page, and not the sources in _src', () => {
   assert.deepEqual(urls.sort(), ['./', ...guide].sort())
 })
 
-test('each page loads the palette and has one target in its header', () => {
+test('each page loads the palette and has one target', () => {
   for (const file of ['palette.js', 'palette.css'])
     assert.ok(existsSync(join(SITE, 'vendor/scribe-palette', file)), `no vendor/${file}`)
   for (const { url, html } of pagesOf()) {

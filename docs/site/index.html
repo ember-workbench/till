@@ -17,11 +17,12 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Till: one manifest for each secret and setting." />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css" />
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <meta name="theme-color" content="#1b1c1e" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" />
+    <!-- The font loads after the first paint; the system font shows until then. -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..500&amp;family=Mona+Sans:wght@400..700&amp;display=swap" media="print" onload="this.media = 'all'" />
+    <link rel="stylesheet" href="workbench-landing.css" />
     <link rel="stylesheet" href="site.css" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="workbench-footer.css" />
@@ -33,115 +34,123 @@
   </head>
   <body>
     <a class="skip" href="#main">Skip to the content</a>
-    <nav class="site-nav" aria-label="Site">
-      <div class="container">
-        <ul>
-          <li class="brand">
-            <a href="./" class="brand-link"
-              ><img src="logo.svg" alt="" width="28" height="28" /><strong>Till</strong></a
-            >
-          </li>
-        </ul>
-        <ul>
-          <li><a href="guide/">Guide</a></li>
-          <li class="wide-only"><a href="#stores-title">Stores</a></li>
-          <li><a href="https://github.com/ember-workbench/till">GitHub</a></li>
-          <li>
-            <div
-              data-scribe-palette
-              data-index="search-index.json"
-              data-label="Search the guide"
-            ></div>
-          </li>
-        </ul>
-      </div>
-    </nav>
-<header class="hero-band">
-      <div class="wood" aria-hidden="true"></div>
-      <script>
-        // A new wood grain on each load: a random seed and grain size.
-        ;(() => {
-          const wood = document.currentScript.previousElementSibling
-          const s = Math.floor(Math.random() * 10000)
-          const f = `${(0.0004 + Math.random() * 0.0004).toFixed(5)} ${(0.007 + Math.random() * 0.005).toFixed(4)}`
-          const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900' viewBox='0 0 1600 900' preserveAspectRatio='none'><filter id='g' x='0' y='0' width='100%' height='100%'><feTurbulence type='fractalNoise' baseFrequency='${f}' numOctaves='2' seed='${s}'/><feColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 0.83  0 0 0 0 0.64  1 0 0 0 0'/><feComponentTransfer><feFuncA type='table' tableValues='0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0 0 0.35 1 0.35 0 0'/></feComponentTransfer></filter><rect width='1600' height='900' filter='url(#g)'/></svg>`
-          wood.style.backgroundImage = `url("data:image/svg+xml;utf8,${encodeURIComponent(svg)}")`
-        })()
-      </script>
-      <div class="container hero">
-        <div class="hero-copy">
-          <p class="eyebrow">Secrets and config for Ember, Rails, Django and Node</p>
-          <h1>One manifest for each <span class="gradient-text">secret and setting</span>.</h1>
-          <p class="hero-sub">
-            One file, <code>till.yml</code>, lists each key that your app needs: its kind, its
-            type and the store that holds its value. The values stay in 1Password, AWS, Vault,
-            GCP or Azure. Till reads them when a process starts. It writes no file and keeps no
-            value.
+    <!-- workbench-header: written by scripts/build-site.mjs with scripts/workbench-footer/; do not edit -->
+    <!-- prettier-ignore -->
+    <header class="wb-header">
+<div class="wb-bar">
+<a class="wb-home" href="https://ember-workbench.dev/" aria-label="Ember Workbench"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="26" height="26"><span>Ember Workbench</span></a>
+<a class="wb-tool" href="./"><img src="logo.svg" alt="" width="26" height="26">Till</a>
+<nav class="wb-nav" aria-label="Site">
+<ul>
+<li><a href="https://ember-workbench.dev/#tools">Tools</a></li>
+<li><a href="guide/">Guide</a></li>
+<li><a href="https://github.com/ember-workbench/till">GitHub</a></li>
+</ul>
+</nav>
+<a class="wb-search" data-workbench-search="header" href="https://ember-workbench.dev/?q=" aria-label="Search this site and the Workbench"><svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9.5" cy="9.5" r="6.5"/><path d="M14.5 14.5 20 20"/></svg><span class="wb-search-label">Search</span><span class="wb-search-key" aria-hidden="true"></span></a>
+<details class="wb-menu">
+<summary>Menu</summary>
+<nav aria-label="Site menu">
+<ul>
+<li><a href="https://ember-workbench.dev/#tools">Tools</a></li>
+<li><a href="guide/">Guide</a></li>
+<li><a href="https://github.com/ember-workbench/till">GitHub</a></li>
+</ul>
+</nav>
+</details>
+</div>
+</header>
+    <!-- /workbench-header -->
+    <div
+      hidden
+      data-scribe-palette
+      data-index="search-index.json"
+      data-label="Search the guide"
+    ></div>
+<div class="wb-page" style="--a: #bd8514; --at: #dbbc7e">
+      <header class="px top" id="top">
+        <h1>One manifest for each secret and setting</h1>
+        <div>
+          <p class="s2">
+            One file, <code>till.yml</code>, lists each key that your app needs: its kind, its type
+            and the store that holds its value. The values stay in 1Password, AWS, Vault, GCP or
+            Azure.
           </p>
-          <div class="hero-actions">
-            <a href="guide/" role="button">Read the guide</a>
-            <a href="#manifest-title" role="button" class="ghost">See a till.yml</a>
+          <div class="actions">
+            <a class="b1" href="guide/">Read the guide</a>
+            <a class="b2" href="#manifest-title">See a till.yml</a>
           </div>
-          <div class="install">
-            <span class="prompt" aria-hidden="true">$</span>
-            <code>till run -- bin/dev</code>
-          </div>
-          <p class="install-note">
-            <span class="status"
-              >Released on npm, RubyGems and PyPI: <a href="guide/#install">install Till</a></span
-            >
-          </p>
         </div>
+      </header>
+      <!-- prettier-ignore -->
+      <div class="stage" role="img" aria-label="An example app that uses Till. Each tag names a part."><div class="in14"><div class="fg" style="height:604px"><div class="a f0 lr" style="left:0;top:0;bottom:0;width:560px"><div class="r sb lb" style="height:50px;padding:0 26px;gap:14px"><h4 style="font-size:18px;letter-spacing:-.012em;white-space:nowrap"><span class="mo" style="font-size:14.5px;font-weight:500">till.yml</span></h4><span class="r" style="gap:8px"><span class="m">in git</span></span></div><pre style="padding:18px 26px;font-size:12.5px;line-height:1.72"><i class="f">version</i>: <i class="n">1</i>
 
-        <figure
-          class="hero-art"
-          aria-label="A terminal: till check for production passes 5 of 5 keys and prints no value"
-        >
-          <div class="term-card">
-            <div class="term-head">
-              <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <code>acme · CI</code>
-              <span class="term-exit">exit 0</span>
-            </div>
-            <div class="term-body">
-              <p class="term-cmd"><span aria-hidden="true">$</span>till check -e production -v</p>
-              <p class="term-meta">Environment production · 5 keys · 2 stores</p>
-              <ol class="term-keys">
-                <li>
-                  <span class="ok" aria-label="Pass">✓</span><code>DATABASE_URL</code
-                  ><span class="kind kind-secret">secret</span><span class="term-src">aws-sm</span>
-                </li>
-                <li>
-                  <span class="ok" aria-label="Pass">✓</span><code>STRIPE_SECRET_KEY</code
-                  ><span class="kind kind-secret">secret</span><span class="term-src">aws-sm</span>
-                </li>
-                <li>
-                  <span class="ok" aria-label="Pass">✓</span><code>STRIPE_PUBLISHABLE_KEY</code
-                  ><span class="kind kind-public">public</span><span class="term-src">op</span>
-                </li>
-                <li>
-                  <span class="ok" aria-label="Pass">✓</span><code>CHECKOUT_MODE</code
-                  ><span class="kind kind-public">public</span><span class="term-src">default</span>
-                </li>
-                <li>
-                  <span class="ok" aria-label="Pass">✓</span><code>WEB_CONCURRENCY</code
-                  ><span class="kind kind-server">server</span><span class="term-src">literal</span>
-                </li>
-              </ol>
-              <p class="term-foot">5 of 5 keys pass. No value was printed.</p>
-            </div>
-          </div>
-          <figcaption>
-            A drawing of <code>till check</code> in CI. Till shows the key, the kind and the
-            store. It never shows the value. <a href="#manifest-title">The till.yml</a> of this
-            check is below.
-          </figcaption>
-        </figure>
-      </div>
-    </header>
+<i class="f">environments</i>:
+  <i class="f">development</i>: { local: true }
+  <i class="f">staging</i>: {}
+  <i class="f">production</i>: {}
+
+<i class="f">keys</i>:
+  <i class="f">DATABASE_URL</i>:
+    <i class="f">kind</i>: secret
+    <i class="k">type</i>: url
+    <i class="f">development</i>: postgres://localhost/acme_dev
+    <i class="f">production</i>: <i class="t">aws-sm://acme/production/app#database_url</i>
+
+  <i class="f">STRIPE_SECRET_KEY</i>:
+    <i class="f">kind</i>: secret
+    <i class="f">development</i>: <i class="t">op://Acme Dev/Stripe/secret_key</i>
+    <i class="f">production</i>: <i class="t">aws-sm://acme/production/app#stripe_secret_key</i>
+
+  <i class="f">CHECKOUT_MODE</i>:
+    <i class="f">kind</i>: public
+    <i class="k">type</i>: enum
+    <i class="f">values</i>: [hosted, embedded]
+    <i class="k">default</i>: hosted</pre></div><div class="a" style="left:560px;right:0;top:0;bottom:0"><div class="r sb lb" style="height:50px;padding:0 24px;gap:14px"><h4 style="font-size:18px;letter-spacing:-.012em;white-space:nowrap"><span class="mo" style="font-size:14.5px;font-weight:500">till check -e production</span></h4><span class="r" style="gap:8px"><span class="ok q">exit 0</span></span></div><p class="s" style="margin:0;padding:16px 24px 14px">Production has 5 keys in 2 stores.</p><div class="g lt" style="grid-template-columns:20px 1fr 62px;gap:12px;align-items:center;height:58px;padding:0 24px"><svg class="ok" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M3 8.6 6.4 12 13 4.6"></path></svg><span style="line-height:1.35"><span class="mo" style="font-size:13px;font-weight:500">DATABASE_URL</span><span class="m" style="display:block;font-size:13px">AWS Secrets Manager</span></span><span class="wa" style="font-size:13.5px">secret</span></div><div class="g lt" style="grid-template-columns:20px 1fr 62px;gap:12px;align-items:center;height:58px;padding:0 24px"><svg class="ok" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M3 8.6 6.4 12 13 4.6"></path></svg><span style="line-height:1.35"><span class="mo" style="font-size:13px;font-weight:500">STRIPE_SECRET_KEY</span><span class="m" style="display:block;font-size:13px">AWS Secrets Manager</span></span><span class="wa" style="font-size:13.5px">secret</span></div><div class="g lt" style="grid-template-columns:20px 1fr 62px;gap:12px;align-items:center;height:58px;padding:0 24px"><svg class="ok" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M3 8.6 6.4 12 13 4.6"></path></svg><span style="line-height:1.35"><span class="mo" style="font-size:13px;font-weight:500">STRIPE_PUBLISHABLE_KEY</span><span class="m" style="display:block;font-size:13px">1Password</span></span><span class="s" style="font-size:13.5px">public</span></div><div class="g lt" style="grid-template-columns:20px 1fr 62px;gap:12px;align-items:center;height:58px;padding:0 24px"><svg class="ok" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M3 8.6 6.4 12 13 4.6"></path></svg><span style="line-height:1.35"><span class="mo" style="font-size:13px;font-weight:500">CHECKOUT_MODE</span><span class="m" style="display:block;font-size:13px">default</span></span><span class="s" style="font-size:13.5px">public</span></div><div class="g lt" style="grid-template-columns:20px 1fr 62px;gap:12px;align-items:center;height:58px;padding:0 24px"><svg class="ok" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M3 8.6 6.4 12 13 4.6"></path></svg><span style="line-height:1.35"><span class="mo" style="font-size:13px;font-weight:500">WEB_CONCURRENCY</span><span class="m" style="display:block;font-size:13px">till.yml</span></span><span class="s" style="font-size:13.5px">server</span></div><div class="lt" style="padding:20px 24px"><b class="q ok">5 of 5 keys pass.</b><p class="s" style="margin:4px 0 0">Till printed no value.</p></div></div></div><span class="tg tl_" style="top:13px;height:24px">the manifest</span><span class="wire" style="left:192px;top:25px;width:20px"></span><span class="pin" style="left:208px;top:21px"></span><span class="tg tl_" style="top:325px;height:24px">a reference</span><span class="wire" style="left:192px;top:337px;width:22px"></span><span class="pin" style="left:210px;top:333px"></span><span class="tg tl_" style="top:518px;height:24px">a Real Enums class</span><span class="wire" style="left:192px;top:530px;width:22px"></span><span class="pin" style="left:210px;top:526px"></span><span class="tg tr_" style="top:13px;height:24px">in CI</span><span class="wire" style="left:1231px;top:25px;width:17px"></span><span class="pin" style="left:1227px;top:21px"></span><span class="tg tr_" style="top:118px;height:24px">kind</span><span class="wire" style="left:1206px;top:130px;width:42px"></span><span class="pin" style="left:1202px;top:126px"></span><span class="tg tr_" style="top:434px;height:24px">nothing secret in the log</span><span class="wire" style="left:944px;top:446px;width:304px"></span><span class="pin" style="left:940px;top:442px"></span></div></div>
 
     <main id="main">
-      <section class="features container section" aria-label="What Till does">
+      <section class="px scn" aria-labelledby="how-title">
+        <h2 id="how-title">How it works<a class="section-link" href="#how-title" aria-label="Link to “How it works”">#</a></h2>
+        <ol class="st5 four">
+          <li>
+            <h3><code>till.yml</code></h3>
+            <p>
+              You list each key with its kind and its type, and a reference or a literal for each
+              environment. The file is in git. It holds no secret value.
+            </p>
+          </li>
+          <li>
+            <h3>Your stores</h3>
+            <p>
+              1Password, AWS, Vault, GCP and Azure keep the values. Each person and each host
+              reads them with its own identity.
+            </p>
+          </li>
+          <li>
+            <h3><code>till run</code> or <code>load()</code></h3>
+            <p>
+              Till reads the references in one batch for each store and checks the types. The
+              values go into the env of the process only.
+            </p>
+          </li>
+          <li>
+            <h3>Your app</h3>
+            <p>
+              Rails, Django, Node and edge code read typed values. The Ember app gets the public
+              keys only.
+            </p>
+          </li>
+        </ol>
+        <p class="note">
+          To start an app with its values, put <code>till run --</code> in front of its start
+          command, for example <code>till run -- bin/dev</code>. Till writes no file and keeps no
+          value.
+        </p>
+      </section>
+
+      <section class="features px scn" aria-labelledby="what-title">
+        <h2 id="what-title">What Till does<a class="section-link" href="#what-title" aria-label="Link to “What Till does”">#</a></h2>
+        <div class="win pn p3">
         <article>
           <h3>References, not values</h3>
           <p>
@@ -187,57 +196,25 @@
             wire.
           </p>
         </article>
+        </div>
       </section>
 
-      <section class="container" aria-labelledby="how-title">
-        <h2 id="how-title">How it works<a class="section-link" href="#how-title" aria-label="Link to “How it works”">#</a></h2>
-        <ol class="flow">
-          <li>
-            <h3><code>till.yml</code></h3>
-            <p>
-              You list each key with its kind and its type, and a reference or a literal for each
-              environment. The file is in git. It holds no secret value.
-            </p>
-          </li>
-          <li>
-            <h3>Your stores</h3>
-            <p>
-              1Password, AWS, Vault, GCP and Azure keep the values. Each person and each host
-              reads them with its own identity.
-            </p>
-          </li>
-          <li>
-            <h3><code>till run</code> or <code>load()</code></h3>
-            <p>
-              Till reads the references in one batch for each store and checks the types. The
-              values go into the env of the process only.
-            </p>
-          </li>
-          <li>
-            <h3>Your app</h3>
-            <p>
-              Rails, Django, Node and edge code read typed values. The Ember app gets the public
-              keys only.
-            </p>
-          </li>
-        </ol>
-      </section>
-
-      <section class="container section" aria-labelledby="manifest-title">
+      <section class="px scn" aria-labelledby="manifest-title">
         <h2 id="manifest-title">The manifest<a class="section-link" href="#manifest-title" aria-label="Link to “The manifest”">#</a></h2>
-        <p class="section-lead">
+        <p class="sub">
           This is the <code>till.yml</code> of an example app, Acme. Each key has a kind:
           <span class="kind kind-secret">secret</span> stays on the server and Till never prints
           it, <span class="kind kind-server">server</span> is server config that is not
           sensitive, and only <span class="kind kind-public">public</span> keys can go to a
           browser.
         </p>
-        <p class="file">till.yml</p>
-        <pre><code># till.yml: the contract. It holds references, never secret values.
+        <div class="win">
+        <p class="bar"><code>till.yml</code></p>
+        <pre class="cb"><code><i class="c"># till.yml: the contract. It holds references, never secret values.</i>
 version: 1
 
 environments:
-  development: { local: true }   # literal secrets are permitted only here
+  development: { local: true }   <i class="c"># literal secrets are permitted only here</i>
   staging: {}
   production: {}
 
@@ -246,24 +223,24 @@ keys:
     kind: secret
     type: url
     development: postgres://localhost/acme_dev
-    staging:     aws-sm://acme/staging/app#database_url
-    production:  aws-sm://acme/production/app#database_url
+    staging:     <i class="t">aws-sm://acme/staging/app#database_url</i>
+    production:  <i class="t">aws-sm://acme/production/app#database_url</i>
 
   STRIPE_SECRET_KEY:
     kind: secret
-    development: op://Acme Dev/Stripe/secret_key
-    staging:     op://Acme Dev/Stripe/secret_key
-    production:  aws-sm://acme/production/app#stripe_secret_key
+    development: <i class="t">op://Acme Dev/Stripe/secret_key</i>
+    staging:     <i class="t">op://Acme Dev/Stripe/secret_key</i>
+    production:  <i class="t">aws-sm://acme/production/app#stripe_secret_key</i>
 
   STRIPE_PUBLISHABLE_KEY:
-    kind: public                    # safe for the Ember bundle
-    development: op://Acme Dev/Stripe/publishable_key
-    staging:     op://Acme Dev/Stripe/publishable_key
-    production:  op://Acme/Stripe/publishable_key
+    kind: public                    <i class="c"># safe for the Ember bundle</i>
+    development: <i class="t">op://Acme Dev/Stripe/publishable_key</i>
+    staging:     <i class="t">op://Acme Dev/Stripe/publishable_key</i>
+    production:  <i class="t">op://Acme/Stripe/publishable_key</i>
 
   CHECKOUT_MODE:
     kind: public
-    type: enum                      # till gen writes a Real Enums class
+    type: enum                      <i class="c"># till gen writes a Real Enums class</i>
     values: [hosted, embedded]
     default: hosted
 
@@ -277,17 +254,18 @@ targets:
   vercel-web:
     type: vercel
     project: acme-web
-    token: op://Acme CI/Vercel/deploy_token
+    token: <i class="t">op://Acme CI/Vercel/deploy_token</i>
     environments: { production: production, staging: preview }
     kinds: [public]
 
-live:                               # changes go live through Dovetail
-  publish: dovetail-server          # dovetail-server | rails | supabase | neon
+live:                               <i class="c"># changes go live through Dovetail</i>
+  publish: dovetail-server          <i class="c"># dovetail-server | rails | supabase | neon</i>
   url: wss://live.acme.example/dovetail
-  token: op://Acme CI/Dovetail/till_watcher
+  token: <i class="t">op://Acme CI/Dovetail/till_watcher</i>
   interval: 60s
-  events: aws-eventbridge           # a change arrives at once, with no wait for the poll
+  events: aws-eventbridge           <i class="c"># a change arrives at once, with no wait for the poll</i>
   sync_on_change: [vercel-web]</code></pre>
+        </div>
         <p class="note">
           A string that starts with one of six schemes is a reference. Any other string is a
           literal. A <code>secret</code> key can have a literal value only in an environment
@@ -295,17 +273,62 @@ live:                               # changes go live through Dovetail
         </p>
       </section>
 
-      <section id="servers" class="container section" aria-labelledby="code-title">
-        <p class="eyebrow">Works on</p>
+      <section class="px scn" aria-labelledby="stores-title">
+        <div class="lft">
+        <div>
+        <h2 id="stores-title">The stores<a class="section-link" href="#stores-title" aria-label="Link to “The stores”">#</a></h2>
+        <p class="sub">
+          Only these six schemes are references. Each store is an optional package, so an app
+          installs only the stores that it uses. Till reads with the identity that the store
+          gives to the person or the host. It writes nothing to a store.
+        </p>
+        <p class="note"><a href="guide/stores.html">Read about each store</a>.</p>
+        </div>
+        <ul class="ls">
+          <li>
+            <h3>1Password</h3>
+            <code class="scheme">op://&lt;vault&gt;/&lt;item&gt;/[&lt;section&gt;/]&lt;field&gt;</code>
+            <p>People unlock the 1Password app. CI uses a service account token.</p>
+          </li>
+          <li>
+            <h3>AWS Secrets Manager</h3>
+            <code class="scheme">aws-sm://&lt;secret-id&gt;[#&lt;json-key&gt;][@&lt;stage&gt;]</code>
+            <p>The AWS default credential chain: the IAM role of the host, or GitHub OIDC in CI.</p>
+          </li>
+          <li>
+            <h3>AWS SSM Parameter Store</h3>
+            <code class="scheme">aws-ssm:///&lt;parameter-name&gt;</code>
+            <p>The same IAM role. Till decrypts a SecureString.</p>
+          </li>
+          <li>
+            <h3>HashiCorp Vault and OpenBao</h3>
+            <code class="scheme">vault://&lt;mount&gt;/&lt;path&gt;#&lt;key&gt;</code>
+            <p>KV version 2, with <code>VAULT_ADDR</code> and <code>VAULT_TOKEN</code>.</p>
+          </li>
+          <li>
+            <h3>GCP Secret Manager</h3>
+            <code class="scheme">gcp-sm://&lt;project&gt;/&lt;secret&gt;[@&lt;version&gt;]</code>
+            <p>Application Default Credentials: workload identity on GCP.</p>
+          </li>
+          <li>
+            <h3>Azure Key Vault</h3>
+            <code class="scheme">azure-kv://&lt;vault-name&gt;/&lt;secret&gt;[@&lt;version&gt;]</code>
+            <p><code>DefaultAzureCredential</code>: a managed identity on Azure.</p>
+          </li>
+        </ul>
+        </div>
+      </section>
+
+      <section id="servers" class="px scn" aria-labelledby="code-title">
         <h2 id="code-title">Packages for Rails, Django, Node, Next.js, edge runtimes and Vite<a class="section-link" href="#code-title" aria-label="Link to “Packages for Rails, Django, Node, Next.js, edge runtimes and Vite”">#</a></h2>
-        <p class="section-lead">
+        <p class="sub">
           <code>till gen</code> writes a typed module from <code>till.yml</code>. The module has
           the names, the kinds, the types and the defaults. It has no reference and no value.
           Choose your host or your store.
         </p>
         <!-- workbench-works-on: written by scripts/workbench-works-on/works-on.mjs; do not edit -->
 <!-- prettier-ignore -->
-<div class="wo" data-works-on="till" style="--wo-accent:light-dark(#a16207,#facc15)">
+<div class="wo" data-works-on="till" style="--wo-accent:light-dark(#a16207,#dbbc7e)">
 <nav class="wo-rack" aria-label="The hosts of Till">
 <div class="wo-shelf">
 <p class="wo-shelf-label"><span>Frameworks and runtimes</span><span>6</span></p>
@@ -574,135 +597,13 @@ STRIPE_SECRET_KEY:
         </p>
       </section>
 
-      <section class="container section" aria-labelledby="stores-title">
-        <h2 id="stores-title">The stores<a class="section-link" href="#stores-title" aria-label="Link to “The stores”">#</a></h2>
-        <p class="section-lead">
-          Only these six schemes are references. Each store is an optional package, so an app
-          installs only the stores that it uses. Till reads with the identity that the store
-          gives to the person or the host. It writes nothing to a store.
-        </p>
-        <div class="stores">
-          <article>
-            <h3>1Password</h3>
-            <code class="scheme">op://&lt;vault&gt;/&lt;item&gt;/[&lt;section&gt;/]&lt;field&gt;</code>
-            <p>People unlock the 1Password app. CI uses a service account token.</p>
-          </article>
-          <article>
-            <h3>AWS Secrets Manager</h3>
-            <code class="scheme">aws-sm://&lt;secret-id&gt;[#&lt;json-key&gt;][@&lt;stage&gt;]</code>
-            <p>The AWS default credential chain: the IAM role of the host, or GitHub OIDC in CI.</p>
-          </article>
-          <article>
-            <h3>AWS SSM Parameter Store</h3>
-            <code class="scheme">aws-ssm:///&lt;parameter-name&gt;</code>
-            <p>The same IAM role. Till decrypts a SecureString.</p>
-          </article>
-          <article>
-            <h3>HashiCorp Vault and OpenBao</h3>
-            <code class="scheme">vault://&lt;mount&gt;/&lt;path&gt;#&lt;key&gt;</code>
-            <p>KV version 2, with <code>VAULT_ADDR</code> and <code>VAULT_TOKEN</code>.</p>
-          </article>
-          <article>
-            <h3>GCP Secret Manager</h3>
-            <code class="scheme">gcp-sm://&lt;project&gt;/&lt;secret&gt;[@&lt;version&gt;]</code>
-            <p>Application Default Credentials: workload identity on GCP.</p>
-          </article>
-          <article>
-            <h3>Azure Key Vault</h3>
-            <code class="scheme">azure-kv://&lt;vault-name&gt;/&lt;secret&gt;[@&lt;version&gt;]</code>
-            <p><code>DefaultAzureCredential</code>: a managed identity on Azure.</p>
-          </article>
-        </div>
-        <p class="note"><a href="guide/stores.html">Read about each store</a>.</p>
-      </section>
-
-      <section class="container section" aria-labelledby="repo-title">
-        <h2 id="repo-title">What is in the repo<a class="section-link" href="#repo-title" aria-label="Link to “What is in the repo”">#</a></h2>
-        <p class="section-lead">
-          Till is released. The <code>@till-ts</code> packages on npm are at version 0.2.0. The gems
-          on RubyGems and the Python packages on PyPI are at version 0.1.0.
-        </p>
-        <div class="overflow-auto">
-          <table class="repo">
-            <thead>
-              <tr>
-                <th scope="col">Part</th>
-                <th scope="col">State</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>The design: the one-pager and ADR-0001 to ADR-0003</td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>The spec: the manifest format, the references, the kinds, the types and the shared vectors</td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@till-ts/core</code>: the manifest, the references, the typed values and the code that <code>till gen</code> writes</td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@till-ts/cli</code>: <code>init</code>, <code>run</code>, <code>check</code>, <code>status</code>, <code>get</code>, <code>gen</code>, <code>scan</code>, <code>sync</code>, <code>doctor</code> and <code>watch</code></td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>The stores: <code>@till-ts/1password</code>, <code>@till-ts/aws</code>, <code>@till-ts/vault</code> (Vault and OpenBao), <code>@till-ts/gcp</code> and <code>@till-ts/azure</code></td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>till sync</code> to Vercel, Netlify, Heroku, Render, Fly, GitHub Actions and Cloudflare</td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>Live updates through Dovetail: <code>@till-ts/dovetail</code> and <code>till watch</code></td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>The gems <code>till</code> and <code>till-rails</code></td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>The Python packages <code>till-core</code> and <code>till-django</code></td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@till-ts/node</code> and <code>@till-ts/next</code></td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@till-ts/edge</code> for Cloudflare Workers, Vercel Edge and Deno Deploy</td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td><code>@till-ts/vite</code> and <code>@till-ts/ember</code>: bake, inject and the three guards</td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>This site and the guide</td>
-                <td><span class="state state-yes">In the repo</span></td>
-              </tr>
-              <tr>
-                <td>The first release to npm, RubyGems and PyPI</td>
-                <td><span class="state state-no">Planned</span></td>
-              </tr>
-              <tr>
-                <td>1.0: version 1 of <code>till.yml</code> becomes stable</td>
-                <td><span class="state state-no">Planned</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="container section" aria-labelledby="compare-title">
+      <section class="px scn" aria-labelledby="compare-title">
         <h2 id="compare-title">How it compares<a class="section-link" href="#compare-title" aria-label="Link to “How it compares”">#</a></h2>
-        <div class="overflow-auto">
+        <div class="tbl">
           <table class="compare">
             <thead>
               <tr>
-                <th scope="col"></th>
+                <th scope="col"><span class="sr">Feature</span></th>
                 <th scope="col">Till</th>
                 <th scope="col"><code>.env</code> files</th>
                 <th scope="col">Encrypted files in git (dotenvx, SOPS)</th>
@@ -770,28 +671,138 @@ STRIPE_SECRET_KEY:
         </p>
       </section>
 
-      <section class="container section" aria-labelledby="name-title">
+      <section class="px scn" aria-labelledby="repo-title">
+        <h2 id="repo-title">What is in the repo<a class="section-link" href="#repo-title" aria-label="Link to “What is in the repo”">#</a></h2>
+        <p class="sub">
+          Till is released. The <code>@till-ts</code> packages on npm are at version 0.2.0. The gems
+          on RubyGems and the Python packages on PyPI are at version 0.1.0.
+        </p>
+        <p class="note">
+          <span class="status">Released on npm, RubyGems and PyPI: <a href="guide/#install">install Till</a></span>.
+        </p>
+        <div class="tbl">
+          <table class="repo">
+            <thead>
+              <tr>
+                <th scope="col">Part</th>
+                <th scope="col">State</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">The design: the one-pager and ADR-0001 to ADR-0003</th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row">The spec: the manifest format, the references, the kinds, the types and the shared vectors</th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>@till-ts/core</code>: the manifest, the references, the typed values and the code that <code>till gen</code> writes</th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>@till-ts/cli</code>: <code>init</code>, <code>run</code>, <code>check</code>, <code>status</code>, <code>get</code>, <code>gen</code>, <code>scan</code>, <code>sync</code>, <code>doctor</code> and <code>watch</code></th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row">The stores: <code>@till-ts/1password</code>, <code>@till-ts/aws</code>, <code>@till-ts/vault</code> (Vault and OpenBao), <code>@till-ts/gcp</code> and <code>@till-ts/azure</code></th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>till sync</code> to Vercel, Netlify, Heroku, Render, Fly, GitHub Actions and Cloudflare</th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Live updates through Dovetail: <code>@till-ts/dovetail</code> and <code>till watch</code></th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row">The gems <code>till</code> and <code>till-rails</code></th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row">The Python packages <code>till-core</code> and <code>till-django</code></th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>@till-ts/node</code> and <code>@till-ts/next</code></th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>@till-ts/edge</code> for Cloudflare Workers, Vercel Edge and Deno Deploy</th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>@till-ts/vite</code> and <code>@till-ts/ember</code>: bake, inject and the three guards</th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row">This site and the guide</th>
+                <td><span class="state state-yes">In the repo</span></td>
+              </tr>
+              <tr>
+                <th scope="row">The first release to npm, RubyGems and PyPI</th>
+                <td><span class="state state-no">Planned</span></td>
+              </tr>
+              <tr>
+                <th scope="row">1.0: version 1 of <code>till.yml</code> becomes stable</th>
+                <td><span class="state state-no">Planned</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="px scn" aria-labelledby="name-title">
+        <div class="side">
         <h2 id="name-title">The name<a class="section-link" href="#name-title" aria-label="Link to “The name”">#</a></h2>
         <p>
           A till is the small drawer of a tool chest that has a lock. It holds the small things
           of value. Till holds the list of the keys. The stores hold the values.
         </p>
+        </div>
+      </section>
+      <section class="px scn" aria-labelledby="with-title">
+        <h2 id="with-title">Works well with<a class="section-link" href="#with-title" aria-label="Link to “Works well with”">#</a></h2>
+        <ul class="win pn p4 rel">
+          <li>
+            <a href="https://ember-workbench.dev/railyard/"
+              ><img src="https://ember-workbench.dev/images/logos/railyard.svg" alt="" width="40" height="40" />
+              <div><h3>Railyard</h3><p>Typed deploys to Railway</p></div></a>
+          </li>
+          <li>
+            <a href="https://ember-workbench.dev/dovetail/"
+              ><img src="https://ember-workbench.dev/images/logos/dovetail.svg" alt="" width="40" height="40" />
+              <div><h3>Dovetail</h3><p>Live and offline sync</p></div></a>
+          </li>
+          <li>
+            <a href="https://ember-workbench.dev/real-enums/"
+              ><img src="https://ember-workbench.dev/images/logos/real-enums.svg" alt="" width="40" height="40" />
+              <div><h3>Real Enums</h3><p>API strings as enums with behaviour</p></div></a>
+          </li>
+          <li>
+            <a href="https://ember-workbench.dev/benchdog/"
+              ><img src="https://ember-workbench.dev/images/logos/benchdog.svg" alt="" width="40" height="40" />
+              <div><h3>Benchdog</h3><p>Flags, experiments, APM and access</p></div></a>
+          </li>
+        </ul>
       </section>
     </main>
+    </div>
     <!-- workbench-footer: written by scripts/build-site.mjs with scripts/workbench-footer/; do not edit -->
     <!-- prettier-ignore -->
     <footer class="wb-footer">
 <div class="wb-inner">
 <div class="wb-row">
-<p class="wb-brand"><a class="wb-name" href="./"><img src="https://ember-workbench.dev/images/logos/till.svg" alt="" width="24" height="24">Till</a> <span>MIT © <a class="wb-holder" href="https://joegaudet.com/"><img src="https://ember-workbench.dev/images/joe.webp" alt="" width="22" height="22">Joe Gaudet</a></span></p>
+<a class="wb-name" href="./"><img src="logo.svg" alt="" width="30" height="30">Till</a>
 <ul class="wb-links">
 <li><a href="guide/">Guide</a></li>
 <li><a href="https://github.com/ember-workbench/till">GitHub</a></li>
 <li><a href="https://github.com/ember-workbench/till/blob/main/CONTRIBUTING.md">Contributing</a></li>
 </ul>
+<a class="wb-search" data-workbench-search="footer" href="https://ember-workbench.dev/?q=" aria-label="Search all the tools"><svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="9.5" cy="9.5" r="6.5"/><path d="M14.5 14.5 20 20"/></svg><span class="wb-search-label">Search</span><span class="wb-search-key" aria-hidden="true"></span></a>
 </div>
-<div class="wb-family">
-<a href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="16" height="16"> Part of Ember Workbench</a>
 <div class="wb-kinds">
 <div class="wb-kind"><span>Libraries</span>
 <ul class="wb-tools" data-kind="library">
@@ -799,11 +810,12 @@ STRIPE_SECRET_KEY:
 <li><a href="https://ember-workbench.dev/formwright/"><img src="https://ember-workbench.dev/images/logos/ember-formwright.svg" alt="" width="16" height="16">Formwright</a></li>
 <li><a href="https://ember-workbench.dev/lattice/"><img src="https://ember-workbench.dev/images/logos/ember-lattice.svg" alt="" width="16" height="16">Lattice</a></li>
 <li><a href="https://ember-workbench.dev/switchyard/"><img src="https://ember-workbench.dev/images/logos/switchyard.svg" alt="" width="16" height="16">Switchyard</a></li>
-<li><a href="https://ember-workbench.dev/truss/"><img src="https://ember-workbench.dev/images/logos/truss.svg" alt="" width="16" height="16">Truss</a></li>
 <li><a href="https://ember-workbench.dev/dovetail/"><img src="https://ember-workbench.dev/images/logos/dovetail.svg" alt="" width="16" height="16">Dovetail</a></li>
+<li><a href="https://ember-workbench.dev/ledger/"><img src="https://ember-workbench.dev/images/logos/ledger.svg" alt="" width="16" height="16">Ledger</a></li>
 <li><a href="https://ember-workbench.dev/inlay/"><img src="https://ember-workbench.dev/images/logos/inlay.svg" alt="" width="16" height="16">Inlay</a></li>
 <li><a href="https://ember-workbench.dev/real-enums/"><img src="https://ember-workbench.dev/images/logos/real-enums.svg" alt="" width="16" height="16">Real Enums</a></li>
 <li><a href="https://ember-workbench.dev/millwork/"><img src="https://ember-workbench.dev/images/logos/millwork.svg" alt="" width="16" height="16">Millwork</a></li>
+<li><a href="https://ember-workbench.dev/truss/"><img src="https://ember-workbench.dev/images/logos/truss.svg" alt="" width="16" height="16">Truss</a></li>
 <li><a href="https://ember-workbench.dev/veneer/"><img src="https://ember-workbench.dev/images/logos/veneer.svg" alt="" width="16" height="16">Veneer</a></li>
 <li><a href="https://ember-workbench.dev/marquetry/"><img src="https://ember-workbench.dev/images/logos/ember-marquetry.svg" alt="" width="16" height="16">Marquetry</a></li>
 <li><a href="https://ember-workbench.dev/meridian/"><img src="https://ember-workbench.dev/images/logos/meridian.svg" alt="" width="16" height="16">Meridian</a></li>
@@ -811,6 +823,7 @@ STRIPE_SECRET_KEY:
 <li><a href="https://ember-workbench.dev/scribe/"><img src="https://ember-workbench.dev/images/logos/scribe.svg" alt="" width="16" height="16">Scribe</a></li>
 <li><a href="https://ember-workbench.dev/harnessed/"><img src="https://ember-workbench.dev/images/logos/harnessed.svg" alt="" width="16" height="16">Harnessed</a></li>
 <li><a href="https://ember-workbench.dev/foreman/"><img src="https://ember-workbench.dev/images/logos/foreman.svg" alt="" width="16" height="16">Foreman</a></li>
+<li><a href="https://ember-workbench.dev/biscuit/"><img src="https://ember-workbench.dev/images/logos/biscuit.svg" alt="" width="16" height="16">Biscuit</a></li>
 </ul>
 </div>
 <div class="wb-kind"><span>Apps</span>
@@ -824,10 +837,18 @@ STRIPE_SECRET_KEY:
 <ul class="wb-tools" data-kind="tooling">
 <li><a href="https://ember-workbench.dev/jig/"><img src="https://ember-workbench.dev/images/logos/jig.svg" alt="" width="16" height="16">Jig</a></li>
 <li><a href="https://ember-workbench.dev/till/" aria-current="page"><img src="https://ember-workbench.dev/images/logos/till.svg" alt="" width="16" height="16">Till</a></li>
+<li><a href="https://ember-workbench.dev/railyard/"><img src="https://ember-workbench.dev/images/logos/railyard.svg" alt="" width="16" height="16">Railyard</a></li>
 <li><a href="https://ember-workbench.dev/skillsaw/"><img src="https://ember-workbench.dev/images/logos/skillsaw.svg" alt="" width="16" height="16">Skillsaw</a></li>
 </ul>
 </div>
 </div>
+<div class="wb-end">
+<p class="wb-brand">MIT © <a class="wb-holder" href="https://joegaudet.com/"><img src="https://ember-workbench.dev/images/joe.webp" alt="" width="22" height="22">Joe Gaudet</a></p>
+<p class="wb-family"><a href="https://ember-workbench.dev/"><img src="https://ember-workbench.dev/images/logo.svg" alt="" width="16" height="16"> Part of Ember Workbench</a></p>
+<ul class="wb-links">
+<li><a href="https://ember-workbench.dev/status/">Status</a></li>
+<li><a href="https://ember-workbench.dev/knowledge-base/">Knowledge base</a></li>
+</ul>
 </div>
 </div>
 </footer>

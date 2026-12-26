@@ -1,6 +1,8 @@
 {
   "slug": "till",
   "name": "Till",
+  "logo": "logo.svg",
+  "header": true,
   "links": [
     ["Guide", "guide/"],
     ["GitHub", "https://github.com/ember-workbench/till"],
