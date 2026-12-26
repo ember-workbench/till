@@ -1,5 +1,5 @@
 // Checks the site in docs/site: the parts that Pages and link previews need, the brass colours
-// of the brand, the release state (Till is released), the shared nav and footer, that each
+// of the brand, the release state (Till is released), the shared header and footer, that each
 // page that scripts/build-site.mjs writes is current, and that each local link resolves.
 // It uses node:test only, so it runs with no install: `node --test scripts/site.test.mjs`.
 import assert from 'node:assert/strict'
@@ -91,13 +91,25 @@ test('each page links the favicon, the CSS and shows the logo', () => {
       page,
     )
     assert.ok(html.includes(`src="${u}logo.svg"`), page)
-    assert.match(
-      html,
-      /href="https:\/\/cdn\.jsdelivr\.net\/npm\/@picocss\/pico@2\.0\.6\/css\/pico\.min\.css"/,
+    // The landing look of the kit comes before site.css, and the guide look after it.
+    const css = [...html.matchAll(/<link rel="stylesheet" href="([^":]+)" \/>/g)].map(m => m[1])
+    assert.deepEqual(
+      css.slice(0, 3),
+      page === 'index.html'
+        ? ['workbench-landing.css', 'site.css', 'workbench-footer.css']
+        : ['../site.css', '../workbench-guide.css', '../workbench-footer.css'],
+      page,
     )
-    assert.ok(html.includes(`<link rel="stylesheet" href="${u}site.css" />`), page)
   }
-  for (const file of ['logo.svg', 'favicon.svg', 'site.css', 'site.js', 'workbench-footer.css'])
+  for (const file of [
+    'logo.svg',
+    'favicon.svg',
+    'site.css',
+    'site.js',
+    'workbench-footer.css',
+    'workbench-landing.css',
+    'workbench-guide.css',
+  ])
     assert.ok(existsSync(join(siteDir, file)), `${file} is missing`)
 })
 
@@ -135,38 +147,21 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-test('site.css has the brass accent for the light and dark themes, with enough contrast', () => {
+test('the pages have the light brass of the brand, with enough contrast on the dark page', () => {
   const css = read('site.css')
-  const token = name => css.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6});`))?.[1]
-  assert.equal(token('brand-brass'), '#a16207')
-  assert.equal(token('brand-brass-dark'), '#854d0e')
-  assert.equal(token('brand-brass-light'), '#facc15')
-  assert.equal(token('brand-brass-lighter'), '#fde68a')
-  assert.match(
-    css,
-    /:root:not\(\[data-theme='dark'\]\),\s*\[data-theme='light'\] \{\s*--pico-primary: var\(--brand-brass\);/,
-  )
-  assert.match(css, /prefers-color-scheme: dark[\s\S]*?--pico-primary: var\(--brand-brass-light\);/)
-  assert.match(css, /\.hero-band \{[^}]*--pico-primary: var\(--brand-brass-light\);/)
-  // Primary text and the primary button on white; the light tint on Pico's dark background and
-  // on the hero band; the dark text of the hero button on the light tint.
-  assert.ok(contrast('#a16207', '#ffffff') >= 4.5)
-  assert.ok(contrast('#854d0e', '#ffffff') >= 4.5)
-  assert.ok(contrast('#facc15', '#13171f') >= 4.5)
-  assert.ok(contrast('#facc15', '#0b0b14') >= 4.5)
-  assert.ok(contrast(token('brand-brass-ink'), '#facc15') >= 4.5)
+  const brass = css.match(/--wb-tool:\s*(#[0-9a-f]{6});/)?.[1]
+  assert.equal(brass, '#dbbc7e')
+  assert.match(read('index.html'), /<div class="wb-page" style="--a: #bd8514; --at: #dbbc7e">/)
+  const secret = css.match(/\.kind-secret \{\s*color: (#[0-9a-f]{6});/)?.[1]
+  // The page and the raised surface of the Workbench look.
+  for (const ground of ['#1b1c1e', '#232427'])
+    for (const text of [brass, secret, '#b5b7bc', '#a0a3a9'])
+      assert.ok(contrast(text, ground) >= 4.5, `${text} on ${ground}`)
 })
 
-test('site.css keeps the shared nav bar and wood grain of the Workbench sites', () => {
-  const css = read('site.css')
-  assert.match(css, /body \.site-nav \{\s*background: #0b0b14;/)
-  assert.match(css, /body \.site-nav > \.container \{\s*min-height: 56px;/)
-  assert.match(
-    css,
-    /\.hero-band > \.wood \{[\s\S]*?baseFrequency%3D'0\.0006%200\.009'[\s\S]*?opacity: 0\.12;\s*\}/,
-  )
-  assert.match(css, /\.hero-band\s*\{[^}]*background-color:\s*#0b0b14/)
-  assert.match(css, /\.hero-band::before\s*\{[^}]*background-size:\s*48px 48px/)
+test('the pages use no style of the old look', () => {
+  for (const page of pages())
+    assert.doesNotMatch(read(page), /picocss|family=Inter|class="(wood|eyebrow|site-nav)"/, page)
 })
 
 test('the site says that Till is released, with the version on each registry', () => {
@@ -186,11 +181,14 @@ test('the site says that Till is released, with the version on each registry', (
   assert.equal(rows.length, REPO.length)
 })
 
-test('each page has the sibling nav and the Ember Workbench footer', () => {
+test('each page has the Ember Workbench header, with its search, and the footer', () => {
   for (const page of pages()) {
     const html = read(page)
-    assert.match(html, /<nav class="site-nav" aria-label="Site">/, page)
-    assert.match(html, /<li class="brand">/, page)
+    assert.equal(html.match(/<header class="wb-header">/g)?.length, 1, page)
+    assert.match(html, /<nav class="wb-nav" aria-label="Site">/, page)
+    assert.match(html, /<a class="wb-tool" href="[^"]+">/, page)
+    for (const where of ['header', 'footer'])
+      assert.ok(html.includes(`data-workbench-search="${where}"`), `${page}: the ${where} search`)
     assert.match(html, /href="https:\/\/github\.com\/ember-workbench\/till"/, page)
     assert.match(html, /<footer class="wb-footer">/, page)
     assert.match(html, /Ember Workbench<\/a>/, page)
@@ -206,25 +204,26 @@ test('each page has the sibling nav and the Ember Workbench footer', () => {
   }
 })
 
-test('the hero is the dark band of the siblings, with a drawing of till check', () => {
+test('the hero has the drawing of till.yml and till check, with tags', () => {
   const html = read('index.html')
-  assert.match(html, /<header class="hero-band">\s*<div class="wood" aria-hidden="true"><\/div>/)
-  assert.match(html, /<h1>[^<]*<span class="gradient-text">[^<]+<\/span>\.<\/h1>/)
-  assert.match(html, /<p class="eyebrow">/)
-  assert.match(html, /<a href="guide\/" role="button">Read the guide<\/a>/)
-  assert.match(html, /role="button" class="ghost"/)
-  assert.match(html, /<div class="install">/)
-  const art = html.match(/<figure\s+class="hero-art"[\s\S]*?<\/figure>/)?.[0] ?? ''
-  assert.match(art, /aria-label="[^"]+"/)
+  assert.match(html, /<h1>One manifest for each secret and setting<\/h1>/)
+  assert.match(html, /<a class="b1" href="guide\/">Read the guide<\/a>/)
+  assert.match(html, /<a class="b2" href="#manifest-title">See a till\.yml<\/a>/)
+  assert.match(html, /<code>till run -- bin\/dev<\/code>/)
+  const art = html.match(/<div class="stage"[\s\S]*?(?=<main id="main">)/)?.[0] ?? ''
+  assert.match(art, /^<div class="stage" role="img" aria-label="[^"]+"/)
   assert.match(art, /till check -e production/)
-  assert.match(art, /<figcaption>[\s\S]+<\/figcaption>/)
+  assert.match(art, /Till printed no value\./)
   for (const kind of ['secret', 'server', 'public'])
-    assert.match(art, new RegExp(`<span class="kind kind-${kind}">${kind}</span>`))
+    assert.match(art, new RegExp(`<span class="(?:wa|s)"[^>]*>${kind}</span>`))
+  for (const tag of ['the manifest', 'a reference', 'kind'])
+    assert.match(art, new RegExp(`<span class="tg [^>]*>${tag}</span>`))
 })
 
 test('the landing page has the sections of the design', () => {
   const html = read('index.html')
   for (const id of [
+    'what-title',
     'how-title',
     'manifest-title',
     'code-title',
@@ -232,6 +231,7 @@ test('the landing page has the sections of the design', () => {
     'repo-title',
     'compare-title',
     'name-title',
+    'with-title',
   ])
     assert.ok(html.includes(`id="${id}"`), id)
   assert.equal(
@@ -262,7 +262,7 @@ test('the landing page has the sections of the design', () => {
 test('each section heading of the landing page has a "#" link to its section', () => {
   const html = read('index.html')
   const headings = [...html.matchAll(/<h2 id="([^"]+)">([\s\S]*?)<\/h2>/g)]
-  assert.equal(headings.length, 7)
+  assert.equal(headings.length, 9)
   for (const [, id, inner] of headings) {
     const text = inner.replace(/<a class="section-link"[\s\S]*$/, '').trim()
     assert.ok(
@@ -286,10 +286,11 @@ test('each page that build-site.mjs writes is current, and two builds give the s
       `docs/site/${name} is not current: run node scripts/build-site.mjs`,
     )
   }
-  assert.equal(
-    first.get('workbench-footer.css'),
-    readFileSync(join(root, 'scripts/workbench-footer/footer.css'), 'utf8'),
-  )
+  for (const part of ['footer', 'landing', 'guide'])
+    assert.equal(
+      first.get(`workbench-${part}.css`),
+      readFileSync(join(root, `scripts/workbench-footer/${part}.css`), 'utf8'),
+    )
 })
 
 test('the guide menu lists each page in its group, and marks the current page', () => {
@@ -365,6 +366,7 @@ test('workbench-footer.json renders the footer from the build, with no targets',
   const config = JSON.parse(readFileSync(join(root, 'workbench-footer.json'), 'utf8'))
   assert.deepEqual(config.targets, [])
   assert.equal(config.name, 'Till')
+  assert.equal(config.header, true)
   assert.deepEqual(config.links, [
     ['Guide', 'guide/'],
     ['GitHub', 'https://github.com/ember-workbench/till'],

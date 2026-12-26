@@ -83,11 +83,10 @@ test('the built landing page has the current rack at the top of #servers', async
   assert.ok(html.includes('<link rel="stylesheet" href="workbench-works-on.css" />'))
   assert.ok(html.includes('<script src="workbench-works-on.js" defer></script>'))
 
-  // The section starts with the eyebrow, the heading and the lead. The rack comes next.
+  // The section starts with the heading and the lead. The rack comes next.
   const at = html.indexOf('<section id="servers"')
   assert.ok(at >= 0, 'the page has no <section id="servers">')
   const top = html.slice(at, html.indexOf(START))
-  assert.match(top, /<p class="eyebrow">Works on<\/p>/)
   assert.match(
     top,
     /<h2 id="code-title">Packages for Rails, Django, Node, Next\.js, edge runtimes and Vite</,

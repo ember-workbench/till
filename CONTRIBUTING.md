@@ -54,7 +54,9 @@ Read `spec/THREAT-MODEL.md` first. In each change:
 
 The site is `docs/site`. The sources are in `docs/site/_src`; `node scripts/build-site.mjs` writes
 the pages, and the output is committed. `pages.yml` publishes `docs/site` to GitHub Pages. The
-footer comes from `scripts/workbench-footer` (a copy of the Ember Workbench kit: do not edit it).
+header, the footer and the look of the pages (`workbench-landing.css`, `workbench-guide.css`) come
+from `scripts/workbench-footer` (a copy of the Ember Workbench kit: do not edit it).
+`docs/site/site.css` has only what the pages of Till need more.
 
 The Works on rack at the top of `#servers` shows a gem for each host and each store of the
 packages. Its settings are in `workbench-works-on.json`, and the kit is a copy in
@@ -62,7 +64,8 @@ packages. Its settings are in `workbench-works-on.json`, and the kit is a copy i
 have no targets. After a release, run `node scripts/workbench-works-on/works-on.mjs --registries`,
 then `node scripts/build-site.mjs`.
 
-The search in the site header is the Scribe command palette. The bundle is a copy in
+On ember-workbench.dev, the search in the header and the footer opens the palette of the Workbench.
+On another host, `docs/site/site.js` opens the Scribe command palette of this site. The bundle is a copy in
 `docs/site/vendor/scribe-palette/`. `pages.yml` runs `node scripts/scribe-palette/index.mjs`
 before the upload, and the script writes `docs/site/search-index.json`. Run it before a local
 preview, or the search finds nothing. `scripts/scribe-palette/README.md` tells how to update the

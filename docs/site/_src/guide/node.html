@@ -3,7 +3,6 @@ title: Node and Next.js
 nav: Node and Next.js
 description: Use Till in Node: @till-ts/node with load(), typed env, the check at start, env.on('change'), injectPublic(), and @till-ts/next for Next.js.
 -->
-<p class="eyebrow">Hosts</p>
 <h1>Node and Next.js</h1>
 <p class="lead">
   <code>@till-ts/node</code> gives typed access to the keys in Node. It can also read the stores
@@ -125,6 +124,7 @@ const env = await load(manifest, { watch: { interval: 60_000 } })</code></pre>
 
 app.use(tillPublic(env))                          // res.send of a page with the tag
 app.get('*', sendIndex(env, 'dist/index.html'))   // the index.html of the Ember build</code></pre>
+<div class="overflow-auto">
 <table>
 <thead>
 <tr><th scope="col">Framework</th><th scope="col">Import</th><th scope="col">Use</th></tr>
@@ -137,6 +137,7 @@ app.get('*', sendIndex(env, 'dist/index.html'))   // the index.html of the Ember
 <tr><td>React Router</td><td><code>@till-ts/node/react-router</code></td><td><code>tillPublicJson(env)</code> in the root loader</td></tr>
 </tbody>
 </table>
+</div>
 
 <h2 id="next">Next.js</h2>
 <p>

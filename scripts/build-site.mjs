@@ -5,24 +5,25 @@
 //
 // Sources:  docs/site/_src/index.html     the landing page: the hero and the sections
 //           docs/site/_src/guide/*.html   the text of each guide page
-//           workbench-footer.json         the settings of the Ember Workbench footer
+//           workbench-footer.json         the settings of the Ember Workbench header and footer
 //           workbench-works-on.json       the settings of the Works on rack
 // Output:   docs/site/index.html, docs/site/guide/*.html, docs/site/sitemap.xml,
-//           docs/site/workbench-footer.css (a copy of scripts/workbench-footer/footer.css), and
+//           docs/site/workbench-footer.css, workbench-landing.css and workbench-guide.css (copies
+//           of footer.css, landing.css and guide.css in scripts/workbench-footer/), and
 //           docs/site/workbench-works-on.css and .js (copies of rack.css and rack.js of the kit)
 //
 // A source starts with one comment of `key: value` lines: `title`, `description`, `nav` (the
 // name in the guide menu) and, on the landing page, `og-title` and `og-description`. A source
 // can use `<!--@name-->` directives (see DIRECTIVES).
 //
-// This script writes each page, so the layout (the head, the nav, the guide menu and the footer)
+// This script writes each page, so the layout (the head, the header, the guide menu and the footer)
 // is the same on each page. The output is committed, because GitHub Pages publishes docs/site
 // with no build step. Two runs give the same bytes.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { renderFooter } from './workbench-footer/footer.mjs'
+import { renderFooter, renderHeader } from './workbench-footer/footer.mjs'
 import {
   START as RACK_START,
   readConfig as readRackConfig,
@@ -32,9 +33,8 @@ import {
 } from './workbench-works-on/works-on.mjs'
 
 export const ORIGIN = 'https://ember-workbench.dev/till/'
-const GITHUB = 'https://github.com/ember-workbench/till'
-const PICO = 'https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css'
-const FONTS = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap'
+const FONTS =
+  'https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400..500&amp;family=Mona+Sans:wght@400..700&amp;display=swap'
 
 // The guide, in reading order. A group is one heading of the side menu.
 export const GUIDE = [
@@ -113,7 +113,7 @@ const DIRECTIVES = {
       if (!REPO_STATES.includes(state))
         throw new Error(`REPO: "${state}" for "${part}" is not a state`)
     const cls = state => (state === 'In the repo' ? 'state state-yes' : 'state state-no')
-    return `<div class="overflow-auto">
+    return `<div class="tbl">
           <table class="repo">
             <thead>
               <tr>
@@ -122,7 +122,7 @@ const DIRECTIVES = {
               </tr>
             </thead>
             <tbody>
-${REPO.map(([part, state]) => `              <tr>\n                <td>${part}</td>\n                <td><span class="${cls(state)}">${esc(state)}</span></td>\n              </tr>`).join('\n')}
+${REPO.map(([part, state]) => `              <tr>\n                <th scope="row">${part}</th>\n                <td><span class="${cls(state)}">${esc(state)}</span></td>\n              </tr>`).join('\n')}
             </tbody>
           </table>
         </div>`
@@ -167,6 +167,12 @@ function head(page, up) {
   const title = page.guide ? `${page.title} · Till guide` : page.title
   const ogTitle = page['og-title'] ?? title
   const ogDescription = page['og-description'] ?? page.description
+  // The guide look of the kit comes after the styles of the site, and the landing look before them.
+  const styles = (
+    page.guide ? ['site.css', 'workbench-guide.css'] : ['workbench-landing.css', 'site.css']
+  )
+    .map(file => `    <link rel="stylesheet" href="${up}${file}" />`)
+    .join('\n')
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -186,12 +192,12 @@ function head(page, up) {
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Till: one manifest for each secret and setting." />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="stylesheet" href="${PICO}" />
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <meta name="theme-color" content="#1b1c1e" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="${FONTS}" />
-    <link rel="stylesheet" href="${up}site.css" />
+    <!-- The font loads after the first paint; the system font shows until then. -->
+    <link rel="stylesheet" href="${FONTS}" media="print" onload="this.media = 'all'" />
+${styles}
     <link rel="icon" href="${up}favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="${up}workbench-footer.css" />${page.rack ? `\n    <link rel="stylesheet" href="${up}workbench-works-on.css" />` : ''}
     <script src="${up}site.js" defer></script>${page.rack ? `\n    <script src="${up}workbench-works-on.js" defer></script>` : ''}
@@ -200,39 +206,27 @@ function head(page, up) {
   </head>`
 }
 
-function nav(up, guide) {
-  const current = guide ? ' aria-current="page"' : ''
+// The header and the footer of each Workbench site come from the Workbench footer kit. The copy of
+// the kit is in scripts/workbench-footer/ (do not edit it), and the settings of this site are in
+// workbench-footer.json.
+//
+// The search control of the header and the footer opens the palette of the Workbench on
+// ember-workbench.dev. Without it (a local preview), site.js opens the Scribe palette of this
+// site: the hidden element is its target.
+function header(config, family, up, page) {
   return `    <a class="skip" href="#main">Skip to the content</a>
-    <nav class="site-nav" aria-label="Site">
-      <div class="container">
-        <ul>
-          <li class="brand">
-            <a href="${up || './'}" class="brand-link"
-              ><img src="${up}logo.svg" alt="" width="28" height="28" /><strong>Till</strong></a
-            >
-          </li>
-        </ul>
-        <ul>
-          <li><a href="${up}guide/"${current}>Guide</a></li>
-          <li class="wide-only"><a href="${up}#stores-title">Stores</a></li>
-          <li><a href="${GITHUB}">GitHub</a></li>
-          <li>
-            <div
-              data-scribe-palette
-              data-index="${up}search-index.json"
-              data-label="Search the guide"
-            ></div>
-          </li>
-        </ul>
-      </div>
-    </nav>`
+    <!-- workbench-header: written by scripts/build-site.mjs with scripts/workbench-footer/; do not edit -->
+    <!-- prettier-ignore -->
+    ${renderHeader(config, family, { up, page })}
+    <!-- /workbench-header -->
+    <div
+      hidden
+      data-scribe-palette
+      data-index="${up}search-index.json"
+      data-label="Search the guide"
+    ></div>`
 }
 
-// The footer of each Workbench site comes from the Workbench footer kit. The copy of the kit is
-// in scripts/workbench-footer/ (do not edit it), and the settings of this site are in
-// workbench-footer.json. Till is not in the family.json of the kit yet, so the settings have
-// `"slug": null`, a name and the local logo: the footer then says "More from Ember Workbench".
-// When the kit lists Till, set `"slug": "till"` and remove `"logo"`.
 function footer(config, family, up, page) {
   return `    <!-- workbench-footer: written by scripts/build-site.mjs with scripts/workbench-footer/; do not edit -->
     <!-- prettier-ignore -->
@@ -303,7 +297,7 @@ export function build(root) {
       home,
       `${head(home, '')}
   <body>
-${nav('', false)}
+${header(config, family, '', 'index.html')}
 ${expand(home.body, '_src/index.html').trim()}
 ${footer(config, family, '', 'index.html')}
   </body>
@@ -319,14 +313,22 @@ ${footer(config, family, '', 'index.html')}
         page,
         `${head(page, '../')}
   <body class="guide">
-${nav('../', true)}
-    <div class="container guide-shell">
-      <aside class="guide-side">
+${header(config, family, '../', `guide/${name}.html`)}
+    <div class="guide-layout">
+      <details class="guide-sidebar" open>
+        <summary>Contents</summary>
 ${guideMenu(pages, name)}
-      </aside>
-      <main id="main" class="doc">
+      </details>
+      <script>
+        // On a phone the contents start closed, so the page is not pushed below the fold.
+        if (matchMedia('(max-width: 860px)').matches)
+          document.currentScript.previousElementSibling.open = false
+      </script>
+      <main id="main" class="guide-main">
+        <article class="guide-prose">
 ${expand(page.body, `_src/guide/${name}.html`).trim()}
 ${pager(pages, name)}
+        </article>
       </main>
     </div>
 ${footer(config, family, '../', `guide/${name}.html`)}
@@ -337,7 +339,8 @@ ${footer(config, family, '../', `guide/${name}.html`)}
       ),
     )
 
-  out.set('workbench-footer.css', read('scripts/workbench-footer/footer.css'))
+  for (const part of ['footer', 'landing', 'guide'])
+    out.set(`workbench-${part}.css`, read(`scripts/workbench-footer/${part}.css`))
   out.set('workbench-works-on.css', read('scripts/workbench-works-on/rack.css'))
   out.set('workbench-works-on.js', read('scripts/workbench-works-on/rack.js'))
   out.set(
