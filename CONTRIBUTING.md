@@ -91,7 +91,7 @@ has the details. The binaries job is in `binaries.yml`, because the kit writes a
 `release.yml`.
 
 Each registry publishes through OIDC trusted publishing. No registry token is stored in GitHub.
-The trusted publisher of each package is the repository `joegaudet/till`, the workflow
+The trusted publisher of each package is the repository `ember-workbench/till`, the workflow
 `release.yml`, and (for PyPI and RubyGems.org) the environment `release`.
 
 - npm: the 13 `@till-ts/*` packages. Trust is set on each one. For a new package, claim the name
