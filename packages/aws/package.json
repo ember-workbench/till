@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/aws",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "The AWS stores for Till: Secrets Manager (aws-sm://) and SSM Parameter Store (aws-ssm://).",
   "keywords": [
     "till",

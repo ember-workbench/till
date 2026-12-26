@@ -1,5 +1,14 @@
 # @till-ts/azure
 
+## 0.2.1
+
+### Patch Changes
+
+- df068da: The provider makes one credential when requests start at one time, and gives the abort signal of the
+  context to each request.
+- Updated dependencies [fcd5813]
+  - @till-ts/core@0.2.1
+
 ## 0.2.0
 
 ### Patch Changes

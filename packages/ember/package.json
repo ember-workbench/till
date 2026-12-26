@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/ember",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Till for Ember: a v2 addon with the till service, typed public config, live updates and test helpers. Only public keys reach the browser.",
   "keywords": [
     "ember-addon",

@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/next",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Till for Next.js: the public keys of till.yml as NEXT_PUBLIC_* env vars, typed, and a build error for a secret with a NEXT_PUBLIC_ name.",
   "keywords": [
     "till",
