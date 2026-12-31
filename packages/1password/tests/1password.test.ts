@@ -111,7 +111,8 @@ describe('the 1Password provider', () => {
       ...ctx,
       op: { account: 'acme.1password.com' },
     })
-    expect(op.calls[0]).toContain('--account')
+    const at = op.calls[0]!.indexOf('--account')
+    expect(op.calls[0]!.slice(at, at + 2)).toEqual(['--account', 'acme.1password.com'])
   })
 
   it('describes with the version only', async () => {

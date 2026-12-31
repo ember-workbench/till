@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { Provider, Reference } from '@till-ts/core'
 import {
@@ -273,10 +273,19 @@ describe('load() from the stores', () => {
 
   it('says which package to install for a store', async () => {
     const dir = project()
-    writeFileSync(join(dir, 'till.yml'), YAML.replaceAll('aws-sm://', 'azure-kv://'))
-    const error = await load(manifest, { env: 'production', source: {}, cwd: dir }).catch(e => e)
-    // The workspace has the package, so the import works; the store call fails with no network.
-    expect(error).toBeInstanceOf(Error)
+    writeFileSync(join(dir, 'till.yml'), YAML.replaceAll('aws-sm://acme/app#', 'azure-kv://acme/'))
+    // The workspace has the package, so the test makes its import fail.
+    vi.doMock('@till-ts/azure', () => {
+      throw new Error('Cannot find package')
+    })
+    try {
+      const error = await load(manifest, { env: 'production', source: {}, cwd: dir }).catch(e => e)
+      expect(error.message).toBe(
+        'Till: production reads azure-kv:// references. Install @till-ts/azure, or run the app under `till run`.',
+      )
+    } finally {
+      vi.doUnmock('@till-ts/azure')
+    }
   })
 })
 
@@ -318,7 +327,8 @@ describe('load() errors and refresh', () => {
     const given = await load(manifest, {
       env: 'production',
       source: {},
-      cwd: deep,
+      // No parent of this directory has a till.yml.
+      cwd: mkdtempSync(join(tmpdir(), 'till-node-')),
       manifestPath: join(dir, 'till.yml'),
       providers,
     })

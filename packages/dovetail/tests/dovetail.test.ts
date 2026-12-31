@@ -224,6 +224,12 @@ describe('the publishers', () => {
     expect((http.calls[0]!.init.headers as Record<string, string>).Prefer).toContain(
       'merge-duplicates',
     )
+    expect(JSON.parse(http.calls[0]!.init.body as string)).toEqual({
+      environment: 'production',
+      values: { A: 1 },
+      version: 'v1',
+      updated_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+    })
     expect(JSON.parse(http.calls[1]!.init.body as string)).toEqual({
       id: 'n1',
       environment: 'production',
