@@ -144,6 +144,21 @@ publish job does not run.
    })
    ```
 
+## The release App (the version PR and the tag)
+
+One GitHub App, installed on each Workbench repo, does the two steps that `GITHUB_TOKEN` cannot
+do. GitHub starts no workflow for a push made with `GITHUB_TOKEN`.
+
+1. On each push to `main` with changesets, the `version` job opens or updates the
+   "chore: version packages" PR.
+2. When no changesets are left (the version PR was merged), the `version` job tags `v<version>`
+   if the tag is not there. The tag starts the publish.
+
+So the merge of the version PR is the only manual step. The App needs Contents (read and write)
+and Pull requests (read and write). Each repo has the variable `RELEASE_APP_CLIENT_ID` and the
+secret `RELEASE_APP_PRIVATE_KEY`. Without them, the `version` job skips, and `release.sh` opens
+the version PR and pushes the tag.
+
 ## Set trust (on your laptop)
 
 `npm trust` needs npm 11.15.0 or later, your npm login and 2FA.
