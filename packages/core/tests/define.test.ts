@@ -7,6 +7,7 @@ import {
   defineManifest,
   int,
   json,
+  namesOfKind,
   publicKey,
   secret,
   server,
@@ -55,6 +56,23 @@ describe('defineManifest', () => {
     expect(env.LIMITS).toEqual({ uploads: 10 })
     expect(env.SENTRY_DSN).toBeUndefined()
     expect(checkEnv(manifest, { STRIPE_SECRET_KEY: 'sk' }).CHECKOUT_MODE).toBe(Mode.Hosted)
+  })
+
+  it('gives no value for a secret that is optional and not set', () => {
+    const optional = defineManifest({ SENTRY_TOKEN: secret(string, undefined, { optional: true }) })
+    expect(checkEnv(optional, {}).SENTRY_TOKEN).toBeUndefined()
+  })
+
+  it('keeps the description of a key', () => {
+    const described = publicKey(string, 'hosted', { description: 'The mode of the checkout' })
+    expect(described.description).toBe('The mode of the checkout')
+    expect(manifest.keys.WEB_CONCURRENCY).not.toHaveProperty('description')
+  })
+
+  it('gives the names of the keys of one kind, in manifest order', () => {
+    expect(namesOfKind(manifest, 'secret')).toEqual(['STRIPE_SECRET_KEY'])
+    expect(namesOfKind(manifest, 'server')).toEqual(['WEB_CONCURRENCY', 'LIMITS'])
+    expect(namesOfKind(manifest, 'public')).toEqual(['CHECKOUT_MODE', 'SENTRY_DSN'])
   })
 
   it('reports every problem with the key, the kind and the type, never the value', () => {
