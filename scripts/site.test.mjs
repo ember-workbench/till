@@ -384,7 +384,10 @@ test('the Pages workflow uploads docs/site and the knowledge base, with no build
   assert.match(yml, /cp -R docs\/site\/\. _site\//)
   // tracker.pagesUrl of .skillsaw/config.json: the Workbench knowledge base links to these pages.
   assert.match(yml, /cp -R docs\/index\.html docs\/one-pagers docs\/adr _site\/docs\//)
-  assert.match(yml, /uses: actions\/upload-pages-artifact@v\d+\n\s+with:\n\s+path: _site\n/)
-  assert.match(yml, /uses: actions\/deploy-pages@v\d+/)
+  assert.match(
+    yml,
+    /uses: actions\/upload-pages-artifact@\S+( # v[\d.]+)?\n\s+with:\n\s+path: _site\n/,
+  )
+  assert.match(yml, /uses: actions\/deploy-pages@\S+( # v[\d.]+)?/)
   assert.doesNotMatch(yml, /pnpm|npm (ci|install)|run: node scripts\/build-site\.mjs\s*$/m)
 })
