@@ -846,6 +846,42 @@ describe('till check, in more detail', () => {
     expect(w.out.text).toContain(' · references only\n')
     expect(w.out.text).toMatch(/✓ 4 of 4 keys pass · 1 store · 0\.0 s\n/)
   })
+
+  it('fails with --all when only one of the environments passes', async () => {
+    const w = world()
+    // The development environment reads a key from 1Password, and there is no provider for it.
+    w.deps.providers = { 'aws-sm': w.aws.provider }
+    expect(await main(['check', '--all', '--json'], w.deps)).toBe(1)
+    const reports = JSON.parse(w.out.text) as { environment: string; ok: boolean }[]
+    expect(reports.map(r => [r.environment, r.ok])).toEqual([
+      ['development', false],
+      ['production', true],
+    ])
+    noValueIn(w.all())
+  })
+
+  it('prints only the header and the short line with no --json', async () => {
+    const w = world()
+    const times = [1000, 3500]
+    w.deps.now = () => times.shift()!
+    expect(await main(['check', '-e', 'production'], w.deps)).toBe(0)
+    const lines = w.out.text.split('\n')
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toMatch(/^till \S+ · environment production$/)
+    expect(lines[1]).toBe('  ✓ 4 of 4 keys pass · 1 store · 2.5 s')
+    expect(lines[2]).toBe('')
+  })
+
+  it.each(['--manifest', '-f'])('reads the manifest that %s names', async flag => {
+    writeFileSync(
+      join(dir, 'other.yml'),
+      'version: 1\nenvironments:\n  staging: {}\nkeys:\n  PORT:\n    kind: server\n    default: 3000\n',
+    )
+    const w = world()
+    expect(await main(['check', flag, 'other.yml', '-e', 'staging'], w.deps)).toBe(0)
+    expect(w.out.text).toContain('environment staging')
+    expect(w.out.text).toContain('1 of 1 key pass')
+  })
 })
 
 describe('till sync, in more detail', () => {
