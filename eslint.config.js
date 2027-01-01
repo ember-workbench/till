@@ -1,4 +1,5 @@
 import js from '@eslint/js'
+import ember from 'eslint-plugin-ember/recommended'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
@@ -7,8 +8,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/*.d.ts',
       '**/bin-dist/**',
-      // The Ember addon and the test apps have their own projects.
-      'packages/ember/**',
+      // The test apps have their own projects.
       'test-apps/**',
       // Fixture projects that the tests build.
       'packages/*/tests/fixtures/**',
@@ -64,6 +64,22 @@ export default tseslint.config(
         tsconfigRootDir: import.meta.dirname,
       },
     },
+  },
+  { ...ember.configs.base, files: ['packages/ember/**/*.{ts,cjs}'] },
+  {
+    // tsconfig.tools.json does not include the Ember addon, so its tests and build files have no
+    // project. The rules in use do not need type information.
+    files: ['packages/ember/*.{ts,cjs}', 'packages/ember/tests/**/*.ts'],
+    languageOptions: { parserOptions: { projectService: false, project: null } },
+  },
+  {
+    // ember-cli loads addon-main.cjs with require(), so it is CommonJS.
+    files: ['packages/ember/addon-main.cjs'],
+    languageOptions: {
+      sourceType: 'commonjs',
+      globals: { require: 'readonly', module: 'writable', __dirname: 'readonly' },
+    },
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
   {
     files: ['scripts/*.mjs', 'scripts/scribe-palette/*.mjs', 'packages/*/scripts/*.mjs'],
