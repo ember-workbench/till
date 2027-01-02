@@ -2,11 +2,12 @@ name: ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -14,6 +15,7 @@ permissions:
 
 jobs:
   static:
+    if: github.event.pull_request.draft != true
     name: lint, format, build, typecheck
     runs-on: ubuntu-latest
     steps:
@@ -34,6 +36,7 @@ jobs:
       - run: node scripts/build-site.mjs --check
 
   test:
+    if: github.event.pull_request.draft != true
     name: unit (node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
@@ -56,6 +59,7 @@ jobs:
       - run: pnpm test
 
   binary:
+    if: github.event.pull_request.draft != true
     name: binary (linux x64)
     runs-on: ubuntu-latest
     steps:
@@ -74,6 +78,7 @@ jobs:
       - run: packages/cli/bin-dist/till-linux-x64 --version
 
   ruby:
+    if: github.event.pull_request.draft != true
     name: ruby ${{ matrix.ruby }}
     runs-on: ubuntu-latest
     strategy:
@@ -90,6 +95,7 @@ jobs:
       - run: sh scripts/ruby-check.sh
 
   python:
+    if: github.event.pull_request.draft != true
     name: python ${{ matrix.python }}
     runs-on: ubuntu-latest
     strategy:
@@ -106,3 +112,18 @@ jobs:
       - run: sh scripts/python-check.sh
         env:
           UV_PYTHON: ${{ matrix.python }}
+
+  health:
+    if: github.event.pull_request.draft != true
+    name: health
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pipx install lizard==1.26.2
+      - run: npx -y @skillsaw/cli@0.26.0 quality gate

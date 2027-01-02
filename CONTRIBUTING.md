@@ -78,31 +78,34 @@ bundle.
 
 ## Releasing
 
-Releases use changesets with one fixed version for the `@till-ts/*` packages.
+The [release kit](https://github.com/ember-workbench/release-kit) manages releases through `.github/workflows/release.yml`.
+Each push to `main` starts Changesets and CI in parallel.
+Changesets opens a draft version PR when changesets are pending. Updates preserve its draft or ready state.
 
-1. Add a changeset to each PR that changes a package: `pnpm changeset`.
-2. A push to `main` opens or updates the "chore: version packages" PR. Merge it to set the
-   versions.
-3. Push a `v*` tag on `main` that matches the versions. `release.yml` publishes each version
-   that npm does not have, with provenance, and creates the GitHub release. Then
-   `binaries.yml` attaches the binaries to that release.
+1. Add a changeset with `pnpm changeset` for each change to a published package.
+2. Review the proposed versions and changelogs in the version PR.
+3. Select **Ready for review** to run product tests. All draft PRs skip these tests.
+4. Merge the version PR after the checks pass.
 
-`release.yml` and `scripts/release-kit/` come from the Ember Workbench release kit. Do not edit
-them. Change `release-kit.json`, then run `node scripts/release-kit/release-kit.mjs`. The test
-`scripts/release-kit.test.mjs` fails when they are not current. `scripts/release-kit/README.md`
-has the details. The binaries job is in `binaries.yml`, because the kit writes all of
-`release.yml`.
+After CI passes on the merge commit, the release App verifies the version changes and creates the tag.
+The tag starts automatic publication. You can ignore the generic Changesets suggestion to publish manually.
+The npm job uses trusted publishing with provenance and skips published versions.
+The optional `NPM_TOKEN` supports packages without trusted publishing.
+
+For the local tools, install dependencies in an adjacent `release-kit` checkout with `npm ci`.
+
+The separate `binaries.yml` workflow attaches the Till binaries after publication.
 
 Each registry publishes through OIDC trusted publishing. No registry token is stored in GitHub.
 The trusted publisher of each package is the repository `ember-workbench/till`, the workflow
 `release.yml`, and (for PyPI and RubyGems.org) the environment `release`.
 
 - npm: the 13 `@till-ts/*` packages. Trust is set on each one. For a new package, claim the name
-  from your laptop first: `node scripts/release-kit/claim.mjs <name> --yes`. It publishes a
+  from your laptop first: `node ../release-kit/tools/claim.mjs <name> --yes`. It publishes a
   deprecated 0.0.0 stub with 2FA and sets the trust.
 - RubyGems.org: the gems `till` and `till-rails`.
 - PyPI: `till-core` and `till-django`. Before the first release of a new name, add a pending
-  trusted publisher on PyPI. `node scripts/release-kit/trust.mjs` prints the values.
+  trusted publisher on PyPI. `node ../release-kit/tools/trust.mjs` prints the values.
 
 The gems and the Python packages have their own versions, which the `v*` tag does not set. A
 release publishes each version that the registry does not have. The gems and the wheels do not

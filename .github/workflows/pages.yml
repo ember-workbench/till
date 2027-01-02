@@ -22,6 +22,9 @@ on:
       - 'workbench-footer.json'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
 
 concurrency:
   group: pages
@@ -34,6 +37,11 @@ jobs:
   # The build and the deploy are two jobs, as on the sibling sites: in one job, the deploy step
   # can ask for the artifact too soon after the upload.
   build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     permissions:
       contents: read
       pages: read

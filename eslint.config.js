@@ -12,8 +12,6 @@ export default tseslint.config(
       'test-apps/**',
       // Fixture projects that the tests build.
       'packages/*/tests/fixtures/**',
-      // The Workbench release kit: a locked copy (scripts/release-kit/lock.json).
-      'scripts/release-kit/**',
       // The copy of buildIndex from the Scribe bundle (scripts/scribe-palette/sync.mjs).
       'scripts/scribe-palette/build-index.mjs',
       '.claude/**',
