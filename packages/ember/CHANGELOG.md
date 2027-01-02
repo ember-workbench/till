@@ -1,5 +1,12 @@
 # @till-ts/ember
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [fcd5813]
+  - @till-ts/core@0.2.1
+
 ## 0.2.0
 
 ### Patch Changes

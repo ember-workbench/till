@@ -1,5 +1,14 @@
 # @till-ts/vite
 
+## 0.2.1
+
+### Patch Changes
+
+- 5f3cd68: The build guard finds a read of a secret or server key with optional chaining, and in an inline
+  script of a page.
+- Updated dependencies [fcd5813]
+  - @till-ts/core@0.2.1
+
 ## 0.2.0
 
 ### Patch Changes

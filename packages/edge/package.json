@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/edge",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Till for edge runtimes: typed access to the bindings of Cloudflare Workers, Vercel Edge and Deno Deploy, and the public config through HTMLRewriter.",
   "keywords": [
     "till",
