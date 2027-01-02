@@ -1,5 +1,15 @@
 # @till-ts/vault
 
+## 0.2.1
+
+### Patch Changes
+
+- f4b0fa4: A missing key with a name such as `constructor` is an error. The messages do not show the user and
+  the password of the address. The provider reads the token file one time for each call. `till doctor`
+  does not say that a token is not valid when Vault cannot answer.
+- Updated dependencies [fcd5813]
+  - @till-ts/core@0.2.1
+
 ## 0.2.0
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/skills",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Installs the Till agent skill into the .claude/ directory of a repo.",
   "keywords": [
     "claude",

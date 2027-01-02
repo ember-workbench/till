@@ -1,6 +1,6 @@
 {
   "name": "@till-ts/node",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Till for Node: load() gives typed access to the keys of till.yml, from the env or the stores, with live changes and the public config for Ember.",
   "keywords": [
     "till",

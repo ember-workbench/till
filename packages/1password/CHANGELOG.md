@@ -1,5 +1,14 @@
 # @till-ts/1password
 
+## 0.2.1
+
+### Patch Changes
+
+- 0d2e873: The name of an item or a vault cannot change the error that the provider reports. `till doctor`
+  checks the 1Password account of the environment.
+- Updated dependencies [fcd5813]
+  - @till-ts/core@0.2.1
+
 ## 0.2.0
 
 ### Patch Changes
