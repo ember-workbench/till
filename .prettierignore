@@ -17,9 +17,5 @@ docs/site/
 # writes. scripts/build-site.mjs writes the rack and its CSS and JS into docs/site/.
 scripts/workbench-works-on/
 workbench-works-on.json
-# The Workbench release kit: a copy, locked by scripts/release-kit/lock.json, and the
-# workflow that it writes from release-kit.json (node scripts/release-kit/release-kit.mjs).
-scripts/release-kit/
-.github/workflows/release.yml
 # The copy of buildIndex from the Scribe bundle (scripts/scribe-palette/sync.mjs).
 scripts/scribe-palette/build-index.mjs
