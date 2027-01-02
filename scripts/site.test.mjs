@@ -379,15 +379,14 @@ test('workbench-footer.json renders the footer from the build, with no targets',
   if (!family.tools.some(t => t.slug === 'till')) assert.equal(config.slug, null)
 })
 
-test('the Pages workflow uploads docs/site and the knowledge base, with no build step', () => {
+test('the Pages build copies the site and knowledge base without compiling packages', () => {
   const yml = readFileSync(join(root, '.github/workflows/pages.yml'), 'utf8')
-  assert.match(yml, /cp -R docs\/site\/\. _site\//)
-  // tracker.pagesUrl of .skillsaw/config.json: the Workbench knowledge base links to these pages.
-  assert.match(yml, /cp -R docs\/index\.html docs\/one-pagers docs\/adr _site\/docs\//)
-  assert.match(
-    yml,
-    /uses: actions\/upload-pages-artifact@\S+( # v[\d.]+)?\n\s+with:\n\s+path: _site\n/,
-  )
-  assert.match(yml, /uses: actions\/deploy-pages@\S+( # v[\d.]+)?/)
-  assert.doesNotMatch(yml, /pnpm|npm (ci|install)|run: node scripts\/build-site\.mjs\s*$/m)
+  assert.match(yml, /build: pnpm build:pages/)
+  assert.match(yml, /directory: _site/)
+  const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  assert.equal(scripts['build:pages'], 'bash scripts/build-pages.sh')
+  const build = readFileSync(join(root, 'scripts/build-pages.sh'), 'utf8')
+  assert.match(build, /cp -R docs\/site\/\. _site\//)
+  assert.match(build, /cp -R docs\/index\.html docs\/one-pagers docs\/adr _site\/docs\//)
+  assert.doesNotMatch(build, /pnpm build|node scripts\/build-site\.mjs/)
 })
